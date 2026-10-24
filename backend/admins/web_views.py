@@ -245,7 +245,7 @@ def add_teacher(request):
                 department_id=department_id
             ).exists():
                 raise ValueError(
-                    f'Class ID {department_id} does not exist.'
+                    f'Department ID {department_id} does not exist.'
                 )
 
             with transaction.atomic():
@@ -390,7 +390,7 @@ def add_class(request):
             Class.objects.create(
                 class_name=request.POST.get('class_name'),
                 semester=request.POST.get('semester'),
-                section=request.POST.get('section'),
+               
                 department_id=request.POST.get('department_id'),
             )
 
@@ -427,7 +427,7 @@ def edit_class(request, class_id):
         try:
             class_obj.class_name = request.POST.get('class_name')
             class_obj.semester = request.POST.get('semester')
-            class_obj.section = request.POST.get('section')
+            
             class_obj.department_id = request.POST.get('department_id')
 
             class_obj.save()

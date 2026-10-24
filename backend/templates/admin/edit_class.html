@@ -134,93 +134,60 @@
 
 </header>
 
-
 <main class="container">
 
     <h2>Edit Class</h2>
 
     <p class="subtitle">
-        Update the class details below.
+        Update the class name, semester, and department.
     </p>
 
-
     {% if error_message %}
-
         <div class="error">
             {{ error_message }}
         </div>
-
     {% endif %}
-
 
     <form method="POST">
 
         {% csrf_token %}
 
-
         <div class="form-group">
-
-            <label>
-                Class Name
-            </label>
+            <label for="class_name">Class Name</label>
 
             <input
                 type="text"
+                id="class_name"
                 name="class_name"
                 value="{{ class_obj.class_name }}"
                 required
             >
-
         </div>
 
-
         <div class="form-group">
-
-            <label>
-                Semester
-            </label>
+            <label for="semester">Semester</label>
 
             <input
                 type="number"
+                id="semester"
                 name="semester"
                 value="{{ class_obj.semester }}"
                 min="1"
                 max="10"
                 required
             >
-
         </div>
 
-
         <div class="form-group">
-
-            <label>
-                Section
-            </label>
-
-            <input
-                type="text"
-                name="section"
-                value="{{ class_obj.section }}"
-                required
-            >
-
-        </div>
-
-
-        <div class="form-group">
-
-            <label>
-                Department
-            </label>
+            <label for="department_id">Department</label>
 
             <select
+                id="department_id"
                 name="department_id"
                 required
             >
 
                 {% for department in departments %}
-
                     <option
                         value="{{ department.department_id }}"
                         {% if department.department_id == class_obj.department_id %}
@@ -229,13 +196,10 @@
                     >
                         {{ department.department_name }}
                     </option>
-
                 {% endfor %}
 
             </select>
-
         </div>
-
 
         <div class="buttons">
 

@@ -5,10 +5,12 @@ import '../services/api_service.dart';
 
 class AttendanceHistoryScreen extends StatefulWidget {
   final int studentId;
+  final String accessToken;
 
   const AttendanceHistoryScreen({
     super.key,
     required this.studentId,
+    required this.accessToken,
   });
 
   @override
@@ -16,34 +18,33 @@ class AttendanceHistoryScreen extends StatefulWidget {
       _AttendanceHistoryScreenState();
 }
 
-class _AttendanceHistoryScreenState
-    extends State<AttendanceHistoryScreen> {
-  // API service used to communicate with Django backend.
+class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
+  // API service used to communicate with Django.
   final ApiService apiService = ApiService();
 
-
-  // Stores attendance records received from the backend.
+  // Attendance records received from the backend.
   List<AttendanceModel> attendanceRecords = [];
 
-  // Stores the selected filter.
+  // Currently selected filter.
   String selectedFilter = 'All';
 
-  // Indicates whether attendance data is loading.
+  // Loading and error states.
   bool isLoading = true;
-
-  // Stores an error message if loading fails.
   String? errorMessage;
 
   @override
   void initState() {
     super.initState();
-
-    // Load attendance history when the screen opens.
     _loadAttendanceHistory();
   }
 
-  /// Fetches attendance history from the Django backend.
+  // ============================================================
+  // LOAD ATTENDANCE HISTORY
+  // ============================================================
+
   Future<void> _loadAttendanceHistory() async {
+    if (!mounted) return;
+
     setState(() {
       isLoading = true;
       errorMessage = null;
@@ -52,6 +53,7 @@ class _AttendanceHistoryScreenState
     try {
       final records = await apiService.getAttendanceHistory(
         studentId: widget.studentId,
+        accessToken: widget.accessToken,
       );
 
       if (!mounted) return;
@@ -67,26 +69,25 @@ class _AttendanceHistoryScreenState
         isLoading = false;
         errorMessage = 'Could not load attendance history.';
       });
+
+      debugPrint('ATTENDANCE HISTORY ERROR: $e');
     }
   }
 
-  /// Returns attendance records based on the selected filter.
+  // ============================================================
+  // FILTER ATTENDANCE RECORDS
+  // ============================================================
+
   List<AttendanceModel> get filteredRecords {
     if (selectedFilter == 'Present') {
       return attendanceRecords
-          .where(
-            (record) =>
-                record.status.toLowerCase() == 'present',
-          )
+          .where((record) => record.status.toLowerCase() == 'present')
           .toList();
     }
 
     if (selectedFilter == 'Absent') {
       return attendanceRecords
-          .where(
-            (record) =>
-                record.status.toLowerCase() == 'absent',
-          )
+          .where((record) => record.status.toLowerCase() == 'absent')
           .toList();
     }
 
@@ -97,34 +98,25 @@ class _AttendanceHistoryScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FC),
-
-      // Top navigation bar.
       appBar: AppBar(
         backgroundColor: const Color(0xFF175CD3),
         foregroundColor: Colors.white,
-
         title: const Text(
           'Attendance History',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
-
         centerTitle: true,
-
-        // Reload attendance history when refresh is pressed.
         actions: [
           IconButton(
-            onPressed: _loadAttendanceHistory,
+            onPressed: isLoading ? null : _loadAttendanceHistory,
             icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh attendance history',
           ),
         ],
       ),
-
       body: Column(
         children: [
-          // Filter tabs.
+          // Attendance filters.
           Row(
             children: [
               Expanded(
@@ -138,7 +130,6 @@ class _AttendanceHistoryScreenState
                   },
                 ),
               ),
-
               Expanded(
                 child: _Tab(
                   title: 'Present',
@@ -150,7 +141,6 @@ class _AttendanceHistoryScreenState
                   },
                 ),
               ),
-
               Expanded(
                 child: _Tab(
                   title: 'Absent',
@@ -166,82 +156,64 @@ class _AttendanceHistoryScreenState
           ),
 
           // Attendance content.
-          Expanded(
-            child: _buildAttendanceContent(),
-          ),
+          Expanded(child: _buildAttendanceContent()),
         ],
       ),
     );
   }
 
-  /// Builds loading, error, empty, or attendance list content.
+  // ============================================================
+  // ATTENDANCE CONTENT
+  // ============================================================
+
   Widget _buildAttendanceContent() {
-    // Loading indicator.
     if (isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
-    // Error message.
     if (errorMessage != null) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.error_outline,
-              size: 50,
-              color: Colors.red,
-            ),
-
-            const SizedBox(height: 12),
-
-            Text(
-              errorMessage!,
-              style: const TextStyle(
-                fontSize: 15,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline, size: 50, color: Colors.red),
+              const SizedBox(height: 12),
+              Text(
+                errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15),
               ),
-            ),
-
-            const SizedBox(height: 15),
-
-            ElevatedButton(
-              onPressed: _loadAttendanceHistory,
-              child: const Text('Retry'),
-            ),
-          ],
+              const SizedBox(height: 15),
+              ElevatedButton(
+                onPressed: _loadAttendanceHistory,
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
         ),
       );
     }
 
-    // Filtered attendance records.
     final records = filteredRecords;
 
-    // Empty attendance history.
     if (records.isEmpty) {
       return Center(
         child: Text(
           selectedFilter == 'All'
               ? 'No attendance records found.'
               : 'No ${selectedFilter.toLowerCase()} records found.',
-          style: const TextStyle(
-            fontSize: 14,
-            color: Color(0xFF667085),
-          ),
+          style: const TextStyle(fontSize: 14, color: Color(0xFF667085)),
         ),
       );
     }
 
-    // Attendance record list.
     return RefreshIndicator(
       onRefresh: _loadAttendanceHistory,
-
       child: ListView.builder(
         padding: const EdgeInsets.all(14),
-
         itemCount: records.length,
-
         itemBuilder: (context, index) {
           final record = records[index];
 
@@ -250,8 +222,7 @@ class _AttendanceHistoryScreenState
             professor: record.professor,
             date: record.date,
             time: record.time,
-            present:
-                record.status.toLowerCase() == 'present',
+            present: record.status.toLowerCase() == 'present',
           );
         },
       ),
@@ -259,8 +230,10 @@ class _AttendanceHistoryScreenState
   }
 }
 
+// ============================================================
+// FILTER TAB
+// ============================================================
 
-// Reusable widget for filter tabs.
 class _Tab extends StatelessWidget {
   final String title;
   final bool selected;
@@ -276,35 +249,22 @@ class _Tab extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          vertical: 15,
-        ),
-
+        padding: const EdgeInsets.symmetric(vertical: 15),
         decoration: BoxDecoration(
           border: Border(
             bottom: BorderSide(
-              color: selected
-                  ? const Color(0xFF175CD3)
-                  : Colors.transparent,
+              color: selected ? const Color(0xFF175CD3) : Colors.transparent,
               width: 2,
             ),
           ),
         ),
-
         child: Text(
           title,
           textAlign: TextAlign.center,
-
           style: TextStyle(
-            color: selected
-                ? const Color(0xFF175CD3)
-                : Colors.black,
-
-            fontWeight: selected
-                ? FontWeight.bold
-                : FontWeight.normal,
+            color: selected ? const Color(0xFF175CD3) : Colors.black,
+            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
           ),
         ),
       ),
@@ -312,8 +272,10 @@ class _Tab extends StatelessWidget {
   }
 }
 
+// ============================================================
+// ATTENDANCE RECORD CARD
+// ============================================================
 
-// Reusable widget for each attendance record.
 class AttendanceItem extends StatelessWidget {
   final String subject;
   final String professor;
@@ -335,45 +297,34 @@ class AttendanceItem extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(13),
-
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(13),
       ),
-
       child: Row(
         children: [
-          // Present / absent icon.
+          // Present or absent icon.
           Container(
             width: 34,
             height: 34,
-
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-
               color: present
                   ? const Color(0xFF3DBA70)
                   : const Color(0xFFE84444),
             ),
-
             child: Icon(
-              present
-                  ? Icons.check
-                  : Icons.close,
-
+              present ? Icons.check : Icons.close,
               color: Colors.white,
               size: 20,
             ),
           ),
-
           const SizedBox(width: 12),
 
           // Subject and professor.
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
-
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   subject,
@@ -382,9 +333,7 @@ class AttendanceItem extends StatelessWidget {
                     fontSize: 13,
                   ),
                 ),
-
                 const SizedBox(height: 5),
-
                 Text(
                   professor,
                   style: const TextStyle(
@@ -398,38 +347,16 @@ class AttendanceItem extends StatelessWidget {
 
           // Date, time and status.
           Column(
-            crossAxisAlignment:
-                CrossAxisAlignment.end,
-
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(
-                date,
-                style: const TextStyle(
-                  fontSize: 10,
-                ),
-              ),
-
-              Text(
-                time,
-                style: const TextStyle(
-                  fontSize: 10,
-                ),
-              ),
-
+              Text(date, style: const TextStyle(fontSize: 10)),
+              Text(time, style: const TextStyle(fontSize: 10)),
               const SizedBox(height: 5),
-
               Text(
-                present
-                    ? 'Present'
-                    : 'Absent',
-
+                present ? 'Present' : 'Absent',
                 style: TextStyle(
                   fontSize: 10,
-
-                  color: present
-                      ? Colors.green
-                      : Colors.red,
-
+                  color: present ? Colors.green : Colors.red,
                   fontWeight: FontWeight.bold,
                 ),
               ),

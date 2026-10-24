@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../models/student_model.dart';
+import '../models/attendance_model.dart';
+import '../services/api_service.dart';
 
 import 'scanner_screen.dart';
 import 'attendance_history_screen.dart';
 import 'profile_screen.dart';
-import 'device_registration_screen.dart';
 import 'login_screen.dart';
 
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends StatefulWidget {
   final StudentModel student;
   final String accessToken;
 
@@ -19,11 +20,61 @@ class DashboardScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    // ============================================================
-    // DATE AND TIME
-    // ============================================================
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
 
+class _DashboardScreenState extends State<DashboardScreen> {
+  final ApiService apiService = ApiService();
+
+  List<AttendanceModel> attendanceRecords = [];
+  bool isAttendanceLoading = true;
+  String? attendanceError;
+
+  int get totalClasses => attendanceRecords.length;
+
+  int get attendedClasses => attendanceRecords
+      .where((record) => record.status.toLowerCase() == 'present')
+      .length;
+
+  double get attendancePercentage {
+    if (totalClasses == 0) return 0;
+    return attendedClasses / totalClasses * 100;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAttendanceSummary();
+  }
+
+  Future<void> _loadAttendanceSummary() async {
+    try {
+      final records = await apiService.getAttendanceHistory(
+        studentId: widget.student.id,
+        accessToken: widget.accessToken,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        attendanceRecords = records;
+        isAttendanceLoading = false;
+        attendanceError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        isAttendanceLoading = false;
+        attendanceError = 'Could not load attendance summary.';
+      });
+
+      debugPrint('ATTENDANCE SUMMARY ERROR: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final now = DateTime.now();
 
     const months = [
@@ -55,7 +106,6 @@ class DashboardScreen extends StatelessWidget {
 
     final formattedDay = weekdays[now.weekday - 1];
 
-    // Dynamic greeting
     String greeting;
 
     if (now.hour < 12) {
@@ -72,10 +122,7 @@ class DashboardScreen extends StatelessWidget {
         child: SingleChildScrollView(
           child: Column(
             children: [
-              // ==================================================
               // HEADER
-              // ==================================================
-
               Container(
                 height: 155,
                 decoration: const BoxDecoration(
@@ -92,26 +139,20 @@ class DashboardScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Icon(Icons.menu, color: Colors.white, size: 27),
-
                     const SizedBox(width: 20),
-
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Dynamic student name
                           Text(
-                            'Hello, ${student.name}',
+                            'Hello, ${widget.student.name}',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 17,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-
                           const SizedBox(height: 4),
-
-                          // Dynamic greeting
                           Text(
                             greeting,
                             style: const TextStyle(
@@ -122,15 +163,12 @@ class DashboardScreen extends StatelessWidget {
                         ],
                       ),
                     ),
-
                     const Icon(Icons.notifications, color: Colors.white),
                   ],
                 ),
               ),
 
-              // ==================================================
               // DATE CARD
-              // ==================================================
               Transform.translate(
                 offset: const Offset(0, -35),
                 child: Padding(
@@ -153,9 +191,7 @@ class DashboardScreen extends StatelessWidget {
                           Icons.calendar_month,
                           color: Color(0xFF175CD3),
                         ),
-
                         const SizedBox(width: 12),
-
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,10 +200,7 @@ class DashboardScreen extends StatelessWidget {
                                 "Today's Date",
                                 style: TextStyle(fontSize: 12),
                               ),
-
                               const SizedBox(height: 3),
-
-                              // Dynamic date
                               Text(
                                 formattedDate,
                                 style: const TextStyle(
@@ -177,7 +210,6 @@ class DashboardScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -198,19 +230,22 @@ class DashboardScreen extends StatelessWidget {
                 ),
               ),
 
-              // ==================================================
-              // THREE MAIN CARDS
-              // ==================================================
+              // ATTENDANCE OVERVIEW
               Transform.translate(
                 offset: const Offset(0, -20),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: _buildAttendanceOverview(),
+                ),
+              ),
+
+              // THREE MAIN CARDS
+              Transform.translate(
+                offset: const Offset(0, -10),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 15),
                   child: Row(
                     children: [
-                      // ==================================================
-                      // SCAN QR
-                      // ==================================================
-
                       Expanded(
                         child: _dashboardCard(
                           context,
@@ -219,17 +254,12 @@ class DashboardScreen extends StatelessWidget {
                           'Scan QR',
                           'Mark your attendance',
                           ScannerScreen(
-                            studentId: student.id,
-                            accessToken: accessToken,
+                            studentId: widget.student.id,
+                            accessToken: widget.accessToken,
                           ),
                         ),
                       ),
-
                       const SizedBox(width: 10),
-
-                      // ==================================================
-                      // ATTENDANCE HISTORY
-                      // ==================================================
                       Expanded(
                         child: _dashboardCard(
                           context,
@@ -237,15 +267,13 @@ class DashboardScreen extends StatelessWidget {
                           const Color(0xFF39B66A),
                           'Attendance',
                           'View attendance history',
-                          AttendanceHistoryScreen(studentId: student.id),
+                          AttendanceHistoryScreen(
+                            studentId: widget.student.id,
+                            accessToken: widget.accessToken,
+                          ),
                         ),
                       ),
-
                       const SizedBox(width: 10),
-
-                      // ==================================================
-                      // PROFILE
-                      // ==================================================
                       Expanded(
                         child: _dashboardCard(
                           context,
@@ -253,7 +281,7 @@ class DashboardScreen extends StatelessWidget {
                           const Color(0xFFFF9D2E),
                           'Profile',
                           'View your profile',
-                          ProfileScreen(student: student),
+                          ProfileScreen(student: widget.student),
                         ),
                       ),
                     ],
@@ -261,129 +289,38 @@ class DashboardScreen extends StatelessWidget {
                 ),
               ),
 
-              // ==================================================
-              // DEVICE REGISTRATION
-              // ==================================================
-              Transform.translate(
-                offset: const Offset(0, -15),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 55,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => DeviceRegistrationScreen(
-                              student: student,
-                              accessToken: accessToken,
-                            ),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.phonelink_lock),
-                      label: const Text(
-                        'Register This Device',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
+              // LOGOUT BUTTON
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 15,
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pushAndRemoveUntil(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const LoginScreen(),
                         ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF175CD3),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        elevation: 0,
+                        (route) => false,
+                      );
+                    },
+                    icon: const Icon(Icons.logout),
+                    label: const Text(
+                      'Logout',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ),
-                ),
-              ),
-
-              // ==================================================
-              // NOTICE
-              // ==================================================
-              Transform.translate(
-                offset: const Offset(0, -10),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 18),
-                  padding: const EdgeInsets.all(15),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.campaign_outlined, color: Color(0xFF175CD3)),
-
-                      SizedBox(width: 12),
-
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Notice',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-
-                            SizedBox(height: 5),
-
-                            Text(
-                              'Ensure you scan the QR code within the class time.',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      Icon(Icons.chevron_right),
-                    ],
-                  ),
-                ),
-              ),
-
-              // ==================================================
-              // LOGOUT BUTTON
-              // ==================================================
-              Transform.translate(
-                offset: const Offset(0, -5),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 15,
-                  ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.pushAndRemoveUntil(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const LoginScreen(),
-                          ),
-                          (route) => false,
-                        );
-                      },
-                      icon: const Icon(Icons.logout),
-                      label: const Text(
-                        'Logout',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE53935),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFE53935),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
                   ),
@@ -396,10 +333,132 @@ class DashboardScreen extends StatelessWidget {
     );
   }
 
-  // ============================================================
-  // DASHBOARD CARD
-  // ============================================================
+  // ATTENDANCE OVERVIEW CARD
+  Widget _buildAttendanceOverview() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 8),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Attendance Overview',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+              ),
+              IconButton(
+                onPressed: isAttendanceLoading ? null : _loadAttendanceSummary,
+                icon: const Icon(Icons.refresh, color: Color(0xFF175CD3)),
+                tooltip: 'Refresh attendance',
+              ),
+            ],
+          ),
+          if (isAttendanceLoading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (attendanceError != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  attendanceError!,
+                  style: const TextStyle(color: Colors.red),
+                ),
+                TextButton(
+                  onPressed: _loadAttendanceSummary,
+                  child: const Text('Try again'),
+                ),
+              ],
+            )
+          else if (totalClasses == 0)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                'No completed classes available yet.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF667085)),
+              ),
+            )
+          else ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${attendancePercentage.toStringAsFixed(1)}%',
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF175CD3),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Overall attendance',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF667085),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '$attendedClasses / $totalClasses',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Text(
+                      'Classes attended',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF667085)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: LinearProgressIndicator(
+                value: attendancePercentage / 100,
+                minHeight: 8,
+                backgroundColor: const Color(0xFFEAF1FF),
+                valueColor: const AlwaysStoppedAnimation<Color>(
+                  Color(0xFF175CD3),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '${totalClasses - attendedClasses} classes absent',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF667085)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
+  // DASHBOARD NAVIGATION CARD
   Widget _dashboardCard(
     BuildContext context,
     IconData icon,
@@ -410,7 +469,10 @@ class DashboardScreen extends StatelessWidget {
   ) {
     return GestureDetector(
       onTap: () {
-        Navigator.push(context, MaterialPageRoute(builder: (context) => page));
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (context) => page),
+        ).then((_) => _loadAttendanceSummary());
       },
       child: Container(
         height: 170,
@@ -436,17 +498,13 @@ class DashboardScreen extends StatelessWidget {
               ),
               child: Icon(icon, color: Colors.white, size: 30),
             ),
-
             const SizedBox(height: 10),
-
             Text(
               title,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
             ),
-
             const SizedBox(height: 5),
-
             Text(
               description,
               textAlign: TextAlign.center,

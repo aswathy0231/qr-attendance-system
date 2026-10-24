@@ -1,3 +1,4 @@
+
 from rest_framework import serializers
 
 from .models import Student
@@ -9,7 +10,6 @@ class StudentSerializer(serializers.ModelSerializer):
 
     class_name = serializers.SerializerMethodField()
     semester = serializers.SerializerMethodField()
-    section = serializers.SerializerMethodField()
     department_name = serializers.SerializerMethodField()
 
     class Meta:
@@ -27,7 +27,6 @@ class StudentSerializer(serializers.ModelSerializer):
             # Academic information
             'class_name',
             'semester',
-            'section',
             'department_name',
         ]
 
@@ -35,7 +34,6 @@ class StudentSerializer(serializers.ModelSerializer):
             'student_id',
             'class_name',
             'semester',
-            'section',
             'department_name',
         ]
 
@@ -62,14 +60,6 @@ class StudentSerializer(serializers.ModelSerializer):
             return 0
 
         return student_class.semester
-
-    def get_section(self, obj):
-        student_class = self._get_class(obj)
-
-        if student_class is None:
-            return ''
-
-        return student_class.section
 
     def get_department_name(self, obj):
         student_class = self._get_class(obj)

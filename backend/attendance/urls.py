@@ -12,6 +12,7 @@ from .views import (
     FaceVerificationView,
     DeviceRegistrationStatusView,
     DeviceRegistrationView,
+    TeacherAttendanceCSVExportView,
 )
 
 
@@ -118,5 +119,13 @@ urlpatterns = [
         DeviceRegistrationView.as_view(),
         name='device-registration',
     ),
+    
+    
+    path(
+    'teacher/<int:teacher_id>/session/<int:session_id>/export/',
+    TeacherAttendanceCSVExportView.as_view(),
+    name='teacher-attendance-csv-export',
+    ),
+
 
 ]

@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 
+
 from datetime import timedelta
 
 from django.utils import timezone
@@ -35,7 +36,10 @@ from subjects.models import Subject
 from teachers.models import Teacher
 from students.models import Student
 
-from accounts.permissions import IsStudent
+from accounts.permissions import IsStudent, IsTeacher
+
+import csv
+from django.http import HttpResponse
 
 
 # ============================================================
@@ -473,6 +477,8 @@ class EndAttendanceSessionView(APIView):
         )
 
 
+
+
 # ============================================================
 # MARK ATTENDANCE
 # ============================================================
@@ -483,197 +489,153 @@ class MarkAttendanceView(APIView):
 
         student_id = request.data.get('student_id')
         qr_token = request.data.get('qr_token')
-        face_proof = request.data.get(
-            'face_proof'
-        )
-        ble_verified = request.data.get(
-            'ble_verified',
-            False
-        )
+        face_proof = request.data.get('face_proof')
+        ble_verified = request.data.get('ble_verified', False)
 
         # Check required data
         if not student_id or not qr_token:
-
             return Response(
-                {
-                    'error': (
-                        'student_id and qr_token '
-                        'are required'
-                    )
-                },
+                {'error': 'student_id and qr_token are required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        #Check BLE verification
+        # Validate student ID
+        try:
+            student_id = int(student_id)
+            student = Student.objects.get(student_id=student_id)
+        except (ValueError, TypeError):
+            return Response(
+                {'error': 'Invalid student ID'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Student.DoesNotExist:
+            return Response(
+                {'error': 'Student not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Find the active attendance session
+        try:
+            session = AttendanceSession.objects.get(
+                qr_token=qr_token,
+                status='Running'
+            )
+        except AttendanceSession.DoesNotExist:
+            return Response(
+                {'error': 'Invalid or inactive QR code'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Check session expiry
+        if expire_session_if_needed(session):
+            return Response(
+                {'error': 'QR code has expired'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Retrieve the assignment before creating attendance
+        try:
+            assignment = SubjectAssignment.objects.get(
+                assignment_id=session.assignment_id
+            )
+        except SubjectAssignment.DoesNotExist:
+            return Response(
+                {'error': 'Subject assignment not found'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Verify that the student belongs to the assigned class
+        if student.class_id != assignment.class_id:
+            return Response(
+                {
+                    'error': (
+                        'Attendance denied: you are not enrolled '
+                        'in the class assigned to this session.'
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Verify BLE
         if ble_verified is not True:
             return Response(
                 {'error': 'Teacher BLE verification is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Find the attendance session using QR token
-        try:
-            session = AttendanceSession.objects.get(
-                qr_token=qr_token,
-                status='Running'
-            )
-
-        except AttendanceSession.DoesNotExist:
-
-            return Response(
-                {
-                    'error': 'Invalid or inactive QR code'
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Check whether the session has expired
-        if expire_session_if_needed(session):
-
-            return Response(
-                {
-                    'error': 'QR code has expired'
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Check BLE verification
-        if ble_verified is not True:
-
-            return Response(
-                {
-                    'error': (
-                        'Teacher BLE verification is required'
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # ----------------------------------------------------
         # Validate face verification proof
-        # ----------------------------------------------------
-
         if not face_proof:
-
             return Response(
-                {
-                    'error': 'Face verification is required'
-                },
+                {'error': 'Face verification is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         try:
-
-            face_data = signing.loads(
-                face_proof,
-                max_age=120
-            )
-
+            face_data = signing.loads(face_proof, max_age=120)
         except signing.BadSignature:
-
             return Response(
-                {
-                    'error': (
-                        'Invalid or expired face verification'
-                    )
-                },
+                {'error': 'Invalid or expired face verification'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         if (
-            face_data.get('student_id') != int(student_id)
-            or
-            face_data.get('session_id') != session.session_id
-            or
-            face_data.get('qr_token') != qr_token
-            or
-            face_data.get('face_verified') is not True
+            face_data.get('student_id') != student_id
+            or face_data.get('session_id') != session.session_id
+            or face_data.get('qr_token') != qr_token
+            or face_data.get('face_verified') is not True
         ):
-
             return Response(
-                {
-                    'error': 'Face verification proof is invalid'
-                },
+                {'error': 'Face verification proof is invalid'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        face_verified = True
-
-        # Check whether the student already marked attendance
+        # Prevent duplicate attendance
         already_marked = Attendance.objects.filter(
             session_id=session.session_id,
             student_id=student_id
         ).exists()
 
         if already_marked:
-
             return Response(
-                {
-                    'error': 'Attendance already marked'
-                },
+                {'error': 'Attendance already marked'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Create attendance record
+        # Retrieve subject information before creating attendance
+        try:
+            subject = Subject.objects.get(
+                subject_id=assignment.subject_id
+            )
+        except Subject.DoesNotExist:
+            return Response(
+                {'error': 'Subject information not found'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Create attendance only after all validations pass
         attendance = Attendance.objects.create(
             session_id=session.session_id,
             student_id=student_id,
             attendance_time=timezone.now(),
-            face_verified=face_verified,
-            ble_verified=ble_verified,
+            face_verified=True,
+            ble_verified=True,
             status='Present'
         )
 
-        # Get subject information
-        try:
-
-            assignment = SubjectAssignment.objects.get(
-                assignment_id=session.assignment_id
-            )
-
-            subject = Subject.objects.get(
-                subject_id=assignment.subject_id
-            )
-
-        except (
-            SubjectAssignment.DoesNotExist,
-            Subject.DoesNotExist
-        ):
-
-            return Response(
-                {
-                    'error': (
-                        'Subject information not found'
-                    )
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-
-        # Convert attendance time to local timezone
         local_attendance_time = timezone.localtime(
             attendance.attendance_time
         )
 
         return Response(
             {
-                'message': (
-                    'Attendance marked successfully'
-                ),
+                'message': 'Attendance marked successfully',
                 'attendance_id': attendance.attendance_id,
                 'student_id': attendance.student_id,
                 'session_id': attendance.session_id,
                 'status': attendance.status,
-
-                # Data for Attendance Result screen
                 'subject': subject.subject_name,
-
-                'date': local_attendance_time.strftime(
-                    '%d %B %Y'
-                ),
-
-                'time': local_attendance_time.strftime(
-                    '%I:%M %p'
-                ),
+                'date': local_attendance_time.strftime('%d %B %Y'),
+                'time': local_attendance_time.strftime('%I:%M %p'),
             },
             status=status.HTTP_201_CREATED
         )
@@ -684,170 +646,146 @@ class MarkAttendanceView(APIView):
 # ============================================================
 
 class AttendanceHistoryView(APIView):
+    permission_classes = [IsStudent]
 
     def get(self, request):
 
-        student_id = request.query_params.get(
-            'student_id'
+        # Resolve the student from the authenticated JWT
+        user_id = request.auth.get('user_id') if request.auth else None
+
+        if not user_id:
+            return Response(
+                {'error': 'Invalid authentication token'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        try:
+            student = Student.objects.get(user_id=user_id)
+        except Student.DoesNotExist:
+            return Response(
+                {'error': 'Student record not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Get assignments for the student's current class
+        assignments = SubjectAssignment.objects.filter(
+            class_id=student.class_id
         )
 
-        # Check required data
-        if not student_id:
+        assignment_ids = list(
+            assignments.values_list('assignment_id', flat=True)
+        )
 
-            return Response(
-                {
-                    'error': 'student_id is required'
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Validate student ID
-        try:
-
-            student_id = int(student_id)
-
-        except (ValueError, TypeError):
-
-            return Response(
-                {
-                    'error': (
-                        'student_id must be a number'
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Get attendance records for this student
-        attendance_records = Attendance.objects.filter(
-            student_id=student_id
-        ).order_by('-attendance_time')
+        # Only ended sessions are eligible for attendance history
+        sessions = AttendanceSession.objects.filter(
+            assignment_id__in=assignment_ids,
+            status='Ended'
+        ).order_by('-start_time')
 
         history = []
 
-        for attendance in attendance_records:
-
+        for session in sessions:
             try:
-
-                # Get attendance session
-                session = AttendanceSession.objects.get(
-                    session_id=attendance.session_id
-                )
-
-                # Get subject assignment
                 assignment = SubjectAssignment.objects.get(
                     assignment_id=session.assignment_id
                 )
-
-                # Get subject
                 subject = Subject.objects.get(
                     subject_id=assignment.subject_id
                 )
-
-                # Get teacher
                 teacher = Teacher.objects.get(
                     teacher_id=assignment.teacher_id
                 )
-
-                # Convert UTC time to local timezone
-                local_attendance_time = (
-                    timezone.localtime(
-                        attendance.attendance_time
-                    )
-                    if attendance.attendance_time
-                    else None
-                )
-
-                history.append(
-                    {
-                        'attendance_id':
-                            attendance.attendance_id,
-
-                        'subject':
-                            subject.subject_name,
-
-                        'professor':
-                            teacher.full_name,
-
-                        'date': (
-                            local_attendance_time.strftime(
-                                '%d %B %Y'
-                            )
-                            if local_attendance_time
-                            else ''
-                        ),
-
-                        'time': (
-                            local_attendance_time.strftime(
-                                '%I:%M %p'
-                            )
-                            if local_attendance_time
-                            else ''
-                        ),
-
-                        'status':
-                            attendance.status,
-                    }
-                )
-
             except (
-                AttendanceSession.DoesNotExist,
                 SubjectAssignment.DoesNotExist,
                 Subject.DoesNotExist,
                 Teacher.DoesNotExist
             ):
-
                 continue
 
-        return Response(
-            history,
-            status=status.HTTP_200_OK
-        )
+            attendance = Attendance.objects.filter(
+                session_id=session.session_id,
+                student_id=student.student_id
+            ).first()
+
+            # Use session time for students who were absent
+            local_session_time = timezone.localtime(session.start_time)
+
+            history.append({
+                'attendance_id': (
+                    attendance.attendance_id if attendance else None
+                ),
+                'session_id': session.session_id,
+                'subject': subject.subject_name,
+                'professor': teacher.full_name,
+                'date': local_session_time.strftime('%d %B %Y'),
+                'time': (
+                    timezone.localtime(
+                        attendance.attendance_time
+                    ).strftime('%I:%M %p')
+                    if attendance and attendance.attendance_time
+                    else local_session_time.strftime('%I:%M %p')
+                ),
+                'status': (
+                    attendance.status
+                    if attendance and attendance.status
+                    else 'Absent'
+                )
+            })
+
+        return Response(history, status=status.HTTP_200_OK)
 
 
 # ============================================================
-# TEACHER ATTENDANCE DETAILS
+# TEACHER ATTENDANCE CSV EXPORT
 # ============================================================
 
-class TeacherAttendanceView(APIView):
+class TeacherAttendanceCSVExportView(APIView):
+    permission_classes = [IsTeacher]
 
-    def get(
-        self,
-        request,
-        teacher_id,
-        session_id
-    ):
+    def get(self, request, teacher_id, session_id):
 
-        # Find the attendance session
-        try:
+        # Identify the logged-in teacher from the JWT
+        user_id = request.auth.get('user_id') if request.auth else None
 
-            session = AttendanceSession.objects.get(
-                session_id=session_id
+        if not user_id:
+            return Response(
+                {'error': 'Invalid authentication token'},
+                status=status.HTTP_401_UNAUTHORIZED
             )
 
-        except AttendanceSession.DoesNotExist:
-
+        try:
+            teacher = Teacher.objects.get(user_id=user_id)
+        except Teacher.DoesNotExist:
             return Response(
-                {
-                    'error': (
-                        'Attendance session not found'
-                    )
-                },
+                {'error': 'Teacher record not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Check whether the session has expired
-        expire_session_if_needed(session)
-
-        # Check that this session belongs to this teacher
-        try:
-
-            assignment = SubjectAssignment.objects.get(
-                assignment_id=session.assignment_id,
-                teacher_id=teacher_id
+        # The URL teacher ID must match the logged-in teacher
+        if teacher.teacher_id != teacher_id:
+            return Response(
+                {'error': 'You are not authorized to export this attendance'},
+                status=status.HTTP_403_FORBIDDEN
             )
 
-        except SubjectAssignment.DoesNotExist:
+        # Find the attendance session
+        try:
+            session = AttendanceSession.objects.get(
+                session_id=session_id
+            )
+        except AttendanceSession.DoesNotExist:
+            return Response(
+                {'error': 'Attendance session not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
 
+        # Verify that the session belongs to this teacher
+        try:
+            assignment = SubjectAssignment.objects.get(
+                assignment_id=session.assignment_id,
+                teacher_id=teacher.teacher_id
+            )
+        except SubjectAssignment.DoesNotExist:
             return Response(
                 {
                     'error': (
@@ -858,23 +796,159 @@ class TeacherAttendanceView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Get subject
+        # Get subject details
         try:
-
             subject = Subject.objects.get(
                 subject_id=assignment.subject_id
             )
-
         except Subject.DoesNotExist:
-
             return Response(
-                {
-                    'error': 'Subject not found'
-                },
+                {'error': 'Subject not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Get all attendance records for this session
+        # Create CSV response
+        response = HttpResponse(
+            content_type='text/csv; charset=utf-8'
+        )
+
+        response['Content-Disposition'] = (
+            f'attachment; filename="attendance_session_{session_id}.csv"'
+        )
+
+        # UTF-8 BOM helps Excel display text correctly
+        response.write('\ufeff')
+
+        writer = csv.writer(response)
+
+        writer.writerow([
+            'Session ID',
+            'Assignment ID',
+            'Subject Code',
+            'Subject Name',
+            'Student ID',
+            'Student Name',
+            'Attendance Date and Time',
+            'Status',
+            'Face Verified',
+            'BLE Verified'
+        ])
+
+        # Export attendance records for this session
+        attendance_records = Attendance.objects.filter(
+            session_id=session.session_id
+        ).order_by('attendance_time')
+
+        for attendance in attendance_records:
+            try:
+                student = Student.objects.get(
+                    student_id=attendance.student_id
+                )
+            except Student.DoesNotExist:
+                continue
+
+            local_time = (
+                timezone.localtime(attendance.attendance_time)
+                if attendance.attendance_time
+                else None
+            )
+
+            writer.writerow([
+                session.session_id,
+                assignment.assignment_id,
+                subject.subject_code,
+                subject.subject_name,
+                student.student_id,
+                student.full_name,
+                (
+                    local_time.strftime('%Y-%m-%d %H:%M:%S')
+                    if local_time
+                    else ''
+                ),
+                attendance.status or '',
+                'Yes' if attendance.face_verified else 'No',
+                'Yes' if attendance.ble_verified else 'No'
+            ])
+
+        return response
+
+
+# ============================================================
+# TEACHER ATTENDANCE DETAILS
+# ============================================================
+
+class TeacherAttendanceView(APIView):
+    permission_classes = [IsTeacher]
+
+    def get(self, request, teacher_id, session_id):
+
+        # Identify the logged-in teacher from the JWT
+        user_id = request.auth.get('user_id') if request.auth else None
+
+        if not user_id:
+            return Response(
+                {'error': 'Invalid authentication token'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        try:
+            teacher = Teacher.objects.get(user_id=user_id)
+        except Teacher.DoesNotExist:
+            return Response(
+                {'error': 'Teacher record not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # The URL teacher ID must match the logged-in teacher
+        if teacher.teacher_id != teacher_id:
+            return Response(
+                {'error': 'You are not authorized to view this attendance'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Find the attendance session
+        try:
+            session = AttendanceSession.objects.get(
+                session_id=session_id
+            )
+        except AttendanceSession.DoesNotExist:
+            return Response(
+                {'error': 'Attendance session not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Check whether the session has expired
+        expire_session_if_needed(session)
+
+        # Verify that the session belongs to this teacher
+        try:
+            assignment = SubjectAssignment.objects.get(
+                assignment_id=session.assignment_id,
+                teacher_id=teacher.teacher_id
+            )
+        except SubjectAssignment.DoesNotExist:
+            return Response(
+                {
+                    'error': (
+                        'This attendance session does not '
+                        'belong to this teacher'
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Get subject details
+        try:
+            subject = Subject.objects.get(
+                subject_id=assignment.subject_id
+            )
+        except Subject.DoesNotExist:
+            return Response(
+                {'error': 'Subject not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Get attendance records for this session
         attendance_records = Attendance.objects.filter(
             session_id=session.session_id
         ).order_by('attendance_time')
@@ -882,88 +956,51 @@ class TeacherAttendanceView(APIView):
         attendance_list = []
 
         for attendance in attendance_records:
-
             try:
-
-                # Get student
                 student = Student.objects.get(
                     student_id=attendance.student_id
                 )
 
-                # Convert UTC time to local timezone
                 local_attendance_time = (
-                    timezone.localtime(
-                        attendance.attendance_time
-                    )
+                    timezone.localtime(attendance.attendance_time)
                     if attendance.attendance_time
                     else None
                 )
 
-                attendance_list.append(
-                    {
-                        'attendance_id':
-                            attendance.attendance_id,
-
-                        'student_id':
-                            student.student_id,
-
-                        'student_name':
-                            student.full_name,
-
-                        'attendance_time': (
-                            local_attendance_time.strftime(
-                                '%d %B %Y, %I:%M %p'
-                            )
-                            if local_attendance_time
-                            else ''
-                        ),
-
-                        'face_verified':
-                            attendance.face_verified,
-
-                        'ble_verified':
-                            attendance.ble_verified,
-
-                        'status':
-                            attendance.status,
-                    }
-                )
+                attendance_list.append({
+                    'attendance_id': attendance.attendance_id,
+                    'student_id': student.student_id,
+                    'student_name': student.full_name,
+                    'attendance_time': (
+                        local_attendance_time.strftime(
+                            '%d %B %Y, %I:%M %p'
+                        )
+                        if local_attendance_time
+                        else ''
+                    ),
+                    'face_verified': attendance.face_verified,
+                    'ble_verified': attendance.ble_verified,
+                    'status': attendance.status
+                })
 
             except Student.DoesNotExist:
-
                 continue
 
         return Response(
             {
-                'session_id':
-                    session.session_id,
-
-                'assignment_id':
-                    assignment.assignment_id,
-
-                'subject_code':
-                    subject.subject_code,
-
-                'subject_name':
-                    subject.subject_name,
-
-                'session_status':
-                    session.status,
-
-                'start_time':
-                    session.start_time,
-
-                'end_time':
-                    session.end_time,
-
-                'total_present':
-                    len(attendance_list),
-
-                'attendance':
-                    attendance_list,
+                'session_id': session.session_id,
+                'assignment_id': assignment.assignment_id,
+                'subject_code': subject.subject_code,
+                'subject_name': subject.subject_name,
+                'session_status': session.status,
+                'start_time': session.start_time,
+                'end_time': session.end_time,
+                'total_present': len(attendance_list),
+                'attendance': attendance_list
             },
             status=status.HTTP_200_OK
         )
+
 
 
 # ============================================================
@@ -983,11 +1020,8 @@ class FaceRegistrationView(APIView):
         user_id = request.auth.get('user_id')
 
         if not user_id:
-
             return Response(
-                {
-                    'error': 'User information not found'
-                },
+                {'error': 'User information not found'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
@@ -996,17 +1030,11 @@ class FaceRegistrationView(APIView):
         # ----------------------------------------------------
 
         try:
-
-            student = Student.objects.get(
-                user_id=user_id
-            )
+            student = Student.objects.get(user_id=user_id)
 
         except Student.DoesNotExist:
-
             return Response(
-                {
-                    'error': 'Student record not found'
-                },
+                {'error': 'Student record not found'},
                 status=status.HTTP_404_NOT_FOUND
             )
 
@@ -1017,11 +1045,8 @@ class FaceRegistrationView(APIView):
         if FaceRegistration.objects.filter(
             student_id=student.student_id
         ).exists():
-
             return Response(
-                {
-                    'error': 'Face is already registered'
-                },
+                {'error': 'Face is already registered'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -1034,29 +1059,20 @@ class FaceRegistrationView(APIView):
         right_image = request.FILES.get('right_image')
 
         if not front_image:
-
             return Response(
-                {
-                    'error': 'Front face image is required'
-                },
+                {'error': 'Front face image is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         if not left_image:
-
             return Response(
-                {
-                    'error': 'Left face image is required'
-                },
+                {'error': 'Left face image is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         if not right_image:
-
             return Response(
-                {
-                    'error': 'Right face image is required'
-                },
+                {'error': 'Right face image is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -1064,10 +1080,7 @@ class FaceRegistrationView(APIView):
         # Validate uploaded images
         # ----------------------------------------------------
 
-        allowed_types = [
-            'image/jpeg',
-            'image/png'
-        ]
+        allowed_types = ['image/jpeg', 'image/png']
 
         images = {
             'front': front_image,
@@ -1078,7 +1091,6 @@ class FaceRegistrationView(APIView):
         for view_name, image in images.items():
 
             if image.size > 5 * 1024 * 1024:
-
                 return Response(
                     {
                         'error': (
@@ -1090,7 +1102,6 @@ class FaceRegistrationView(APIView):
                 )
 
             if image.content_type not in allowed_types:
-
                 return Response(
                     {
                         'error': (
@@ -1102,13 +1113,11 @@ class FaceRegistrationView(APIView):
                 )
 
         # ----------------------------------------------------
-        # Locate face_env Python
+        # Locate face recognition scripts and Python environment
         # ----------------------------------------------------
 
         backend_directory = os.path.dirname(
-            os.path.dirname(
-                os.path.abspath(__file__)
-            )
+            os.path.dirname(os.path.abspath(__file__))
         )
 
         face_python = os.path.join(
@@ -1124,30 +1133,31 @@ class FaceRegistrationView(APIView):
             'face_encoder.py'
         )
 
+        face_duplicate_checker_script = os.path.join(
+            backend_directory,
+            'attendance',
+            'face_duplicate_checker.py'
+        )
+
         # ----------------------------------------------------
-        # Check face environment
+        # Check required files
         # ----------------------------------------------------
 
         if not os.path.exists(face_python):
-
             return Response(
-                {
-                    'error': (
-                        'Face recognition environment '
-                        'was not found'
-                    )
-                },
+                {'error': 'Face recognition environment was not found'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
         if not os.path.exists(face_encoder_script):
-
             return Response(
-                {
-                    'error': (
-                        'Face encoder script was not found'
-                    )
-                },
+                {'error': 'Face encoder script was not found'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        if not os.path.exists(face_duplicate_checker_script):
+            return Response(
+                {'error': 'Face duplicate checker script was not found'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1158,7 +1168,7 @@ class FaceRegistrationView(APIView):
             encodings = {}
 
             # ------------------------------------------------
-            # Process each face view
+            # Generate encodings for all three face views
             # ------------------------------------------------
 
             for view_name, image in images.items():
@@ -1169,26 +1179,22 @@ class FaceRegistrationView(APIView):
                 )
 
                 temporary_image_path = temporary_file.name
+                temporary_files.append(temporary_image_path)
 
-                temporary_files.append(
-                    temporary_image_path
-                )
-
-                # Save uploaded image
-                for chunk in image.chunks():
-
-                    temporary_file.write(chunk)
-
-                temporary_file.close()
+                try:
+                    for chunk in image.chunks():
+                        temporary_file.write(chunk)
+                finally:
+                    temporary_file.close()
 
                 print(
                     f'PROCESSING {view_name.upper()} FACE: '
                     f'{temporary_image_path}'
                 )
 
-                # ------------------------------------------------
-                # Run face encoder
-                # ------------------------------------------------
+                # --------------------------------------------
+                # Run the face encoder
+                # --------------------------------------------
 
                 result = subprocess.run(
                     [
@@ -1202,15 +1208,9 @@ class FaceRegistrationView(APIView):
                     timeout=30
                 )
 
-                # ------------------------------------------------
-                # Check encoder process
-                # ------------------------------------------------
-
                 if result.returncode != 0:
-
                     print(
-                        f'FACE ENCODER ERROR '
-                        f'({view_name}): '
+                        f'FACE ENCODER ERROR ({view_name}): '
                         f'{result.stderr}'
                     )
 
@@ -1227,28 +1227,24 @@ class FaceRegistrationView(APIView):
                 output = result.stdout.strip()
 
                 if not output:
-
                     return Response(
                         {
                             'error': (
-                                f'No response from face '
-                                f'recognition service for '
-                                f'{view_name} face'
+                                f'No response from face recognition '
+                                f'service for {view_name} face'
                             )
                         },
                         status=status.HTTP_500_INTERNAL_SERVER_ERROR
                     )
 
-                # ------------------------------------------------
-                # Convert JSON result
-                # ------------------------------------------------
+                # --------------------------------------------
+                # Parse encoder output
+                # --------------------------------------------
 
                 try:
-
                     face_result = json.loads(output)
 
                 except json.JSONDecodeError:
-
                     print(
                         f'INVALID FACE ENCODER OUTPUT '
                         f'({view_name}): {output}'
@@ -1258,19 +1254,13 @@ class FaceRegistrationView(APIView):
                         {
                             'error': (
                                 f'Invalid response from face '
-                                f'recognition service for '
-                                f'{view_name} face'
+                                f'recognition service for {view_name} face'
                             )
                         },
                         status=status.HTTP_500_INTERNAL_SERVER_ERROR
                     )
 
-                # ------------------------------------------------
-                # Check face processing result
-                # ------------------------------------------------
-
                 if not face_result.get('success'):
-
                     face_error = face_result.get(
                         'error',
                         'Face could not be processed'
@@ -1288,17 +1278,23 @@ class FaceRegistrationView(APIView):
 
                 encoding = face_result.get('encoding')
 
-                # ------------------------------------------------
-                # Validate 128-dimensional encoding
-                # ------------------------------------------------
+                # --------------------------------------------
+                # Validate the 128-dimensional encoding
+                # --------------------------------------------
 
-                if not encoding or len(encoding) != 128:
-
+                if (
+                    not isinstance(encoding, list)
+                    or len(encoding) != 128
+                    or any(
+                        not isinstance(value, (int, float))
+                        or isinstance(value, bool)
+                        for value in encoding
+                    )
+                ):
                     return Response(
                         {
                             'error': (
-                                f'Invalid {view_name} face '
-                                'encoding'
+                                f'Invalid {view_name} face encoding'
                             )
                         },
                         status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -1306,9 +1302,192 @@ class FaceRegistrationView(APIView):
 
                 encodings[view_name] = encoding
 
-            # ----------------------------------------------------
-            # Store all three face encodings
-            # ----------------------------------------------------
+            # ------------------------------------------------
+            # Prepare existing registrations for comparison
+            # ------------------------------------------------
+            # Exclude the current student. Only other students'
+            # registrations are checked for duplicate faces.
+            # ------------------------------------------------
+
+            existing_rows = FaceRegistration.objects.exclude(
+                student_id=student.student_id
+            ).values(
+                'student_id',
+                'face_data'
+            )
+
+            existing_registrations = []
+
+            for row in existing_rows:
+
+                try:
+                    stored_encodings = json.loads(row['face_data'])
+
+                except (json.JSONDecodeError, TypeError):
+                    print(
+                        'INVALID STORED FACE DATA for student '
+                        f'{row["student_id"]}'
+                    )
+
+                    return Response(
+                        {
+                            'error': (
+                                'An existing face registration could '
+                                'not be validated. Please contact '
+                                'the administrator.'
+                            )
+                        },
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    )
+
+                if not isinstance(stored_encodings, dict):
+                    return Response(
+                        {
+                            'error': (
+                                'An existing face registration has '
+                                'an invalid format.'
+                            )
+                        },
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    )
+
+                for view_name in ('front', 'left', 'right'):
+
+                    stored_encoding = stored_encodings.get(view_name)
+
+                    if (
+                        not isinstance(stored_encoding, list)
+                        or len(stored_encoding) != 128
+                        or any(
+                            not isinstance(value, (int, float))
+                            or isinstance(value, bool)
+                            for value in stored_encoding
+                        )
+                    ):
+                        print(
+                            'INVALID STORED FACE ENCODING for student '
+                            f'{row["student_id"]}, view {view_name}'
+                        )
+
+                        return Response(
+                            {
+                                'error': (
+                                    'An existing face registration has '
+                                    'an invalid encoding. Please contact '
+                                    'the administrator.'
+                                )
+                            },
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                        )
+
+                existing_registrations.append(
+                    {
+                        'student_id': row['student_id'],
+                        'encodings': stored_encodings
+                    }
+                )
+
+            # ------------------------------------------------
+            # Check whether this face belongs to another student
+            # ------------------------------------------------
+
+            duplicate_payload = {
+                'new_encodings': encodings,
+                'existing_registrations': existing_registrations
+            }
+
+            duplicate_result = subprocess.run(
+                [
+                    face_python,
+                    face_duplicate_checker_script
+                ],
+                input=json.dumps(duplicate_payload),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                timeout=30
+            )
+
+            if duplicate_result.returncode != 0:
+                print(
+                    'FACE DUPLICATE CHECKER ERROR: '
+                    f'{duplicate_result.stderr}'
+                )
+
+                return Response(
+                    {
+                        'error': (
+                            'Face duplicate checking failed. '
+                            'Registration was not completed.'
+                        )
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+            duplicate_output = duplicate_result.stdout.strip()
+
+            try:
+                duplicate_data = json.loads(duplicate_output)
+
+            except json.JSONDecodeError:
+                print(
+                    'INVALID DUPLICATE CHECKER OUTPUT: '
+                    f'{duplicate_output}'
+                )
+
+                return Response(
+                    {
+                        'error': (
+                            'Invalid response from face duplicate '
+                            'checker. Registration was not completed.'
+                        )
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+            if duplicate_data.get('error'):
+                print(
+                    'FACE DUPLICATE CHECKER REPORTED ERROR: '
+                    f'{duplicate_data["error"]}'
+                )
+
+                return Response(
+                    {
+                        'error': (
+                            'Face duplicate checking failed. '
+                            'Registration was not completed.'
+                        )
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+            if duplicate_data.get('duplicate') is True:
+                return Response(
+                    {
+                        'error': (
+                            'This face appears to be registered to '
+                            'another student. If you believe this is '
+                            'an error, please contact the administrator.'
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT
+                )
+
+            if duplicate_data.get('duplicate') is not False:
+                return Response(
+                    {
+                        'error': (
+                            'The duplicate checker returned an '
+                            'unexpected result. Registration was '
+                            'not completed.'
+                        )
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+            # ------------------------------------------------
+            # Save the three encodings only after the check passes
+            # ------------------------------------------------
 
             face_data = json.dumps(
                 {
@@ -1324,19 +1503,17 @@ class FaceRegistrationView(APIView):
                 registered_at=timezone.now()
             )
 
-            # ----------------------------------------------------
+            # ------------------------------------------------
             # Successful registration
-            # ----------------------------------------------------
+            # ------------------------------------------------
 
             return Response(
                 {
                     'message': (
                         'Face registration completed successfully'
                     ),
-                    'face_id':
-                        face_registration.face_id,
-                    'student_id':
-                        student.student_id,
+                    'face_id': face_registration.face_id,
+                    'student_id': student.student_id,
                     'views_registered': [
                         'front',
                         'left',
@@ -1347,27 +1524,20 @@ class FaceRegistrationView(APIView):
             )
 
         except subprocess.TimeoutExpired:
-
             return Response(
                 {
-                    'error': (
-                        'Face processing timed out'
-                    )
+                    'error': 'Face processing timed out'
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
         except Exception as e:
-
-            print(
-                f'FACE REGISTRATION ERROR: {e}'
-            )
+            print(f'FACE REGISTRATION ERROR: {e}')
 
             return Response(
                 {
                     'error': (
-                        'An error occurred during '
-                        'face registration'
+                        'An error occurred during face registration'
                     )
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -1381,19 +1551,14 @@ class FaceRegistrationView(APIView):
 
             for temporary_image_path in temporary_files:
 
-                if os.path.exists(
-                    temporary_image_path
-                ):
-
+                if os.path.exists(temporary_image_path):
                     try:
-
-                        os.remove(
-                            temporary_image_path
-                        )
+                        os.remove(temporary_image_path)
 
                     except OSError:
-
                         pass
+
+    
 
 
 # ============================================================

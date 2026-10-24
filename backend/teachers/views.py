@@ -131,7 +131,7 @@ class TeacherAssignmentsView(APIView):
                     'subject_name': subject.subject_name,
                     'class_id': assignment.class_id,
                     'class_name': class_obj.class_name,
-                    'section': class_obj.section,
+                    
                     'semester': assignment.semester,
                     'academic_year': assignment.academic_year,
                 })

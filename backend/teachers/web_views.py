@@ -1,3 +1,4 @@
+
 from django.shortcuts import render, redirect
 
 from .models import Teacher
@@ -5,13 +6,12 @@ from .models import Teacher
 from admins.models import SubjectAssignment
 from subjects.models import Subject
 from classes.models import Class
+from students.models import Student
 
-from attendance.models import AttendanceSession
-from attendance.models import Attendance
+from attendance.models import AttendanceSession, Attendance
 
 
 def teacher_dashboard(request):
-
     # Check whether a teacher is logged in
     if 'teacher_user_id' not in request.session:
         return redirect('/api/teacher-login/')
@@ -24,7 +24,6 @@ def teacher_dashboard(request):
         teacher = Teacher.objects.get(
             user_id=teacher_user_id
         )
-
     except Teacher.DoesNotExist:
         return redirect('/api/teacher-login/')
 
@@ -36,7 +35,6 @@ def teacher_dashboard(request):
     assignment_list = []
 
     for assignment in assignments:
-
         try:
             subject = Subject.objects.get(
                 subject_id=assignment.subject_id
@@ -52,14 +50,13 @@ def teacher_dashboard(request):
                 'subject_name': subject.subject_name,
                 'class_id': assignment.class_id,
                 'class_name': class_obj.class_name,
-                'section': class_obj.section,
                 'semester': assignment.semester,
                 'academic_year': assignment.academic_year,
             })
 
         except (
             Subject.DoesNotExist,
-            Class.DoesNotExist
+            Class.DoesNotExist,
         ):
             continue
 
@@ -74,7 +71,6 @@ def teacher_dashboard(request):
 
 
 def teacher_attendance(request, session_id):
-
     # Check whether a teacher is logged in
     if 'teacher_user_id' not in request.session:
         return redirect('/api/teacher-login/')
@@ -87,7 +83,6 @@ def teacher_attendance(request, session_id):
         teacher = Teacher.objects.get(
             user_id=teacher_user_id
         )
-
     except Teacher.DoesNotExist:
         return redirect('/api/teacher-login/')
 
@@ -96,17 +91,15 @@ def teacher_attendance(request, session_id):
         session = AttendanceSession.objects.get(
             session_id=session_id
         )
-
     except AttendanceSession.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
-    # Find the assignment
+    # Find the assignment and verify ownership
     try:
         assignment = SubjectAssignment.objects.get(
             assignment_id=session.assignment_id,
             teacher_id=teacher.teacher_id
         )
-
     except SubjectAssignment.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
@@ -115,7 +108,6 @@ def teacher_attendance(request, session_id):
         subject = Subject.objects.get(
             subject_id=assignment.subject_id
         )
-
     except Subject.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
@@ -132,7 +124,6 @@ def teacher_attendance(request, session_id):
 
 
 def teacher_attendance_history(request):
-
     # Check whether a teacher is logged in
     if 'teacher_user_id' not in request.session:
         return redirect('/api/teacher-login/')
@@ -145,7 +136,6 @@ def teacher_attendance_history(request):
         teacher = Teacher.objects.get(
             user_id=teacher_user_id
         )
-
     except Teacher.DoesNotExist:
         return redirect('/api/teacher-login/')
 
@@ -154,11 +144,12 @@ def teacher_attendance_history(request):
         teacher_id=teacher.teacher_id
     )
 
-    # Store assignment IDs
-    assignment_ids = [
-        assignment.assignment_id
-        for assignment in assignments
-    ]
+    assignment_ids = list(
+        assignments.values_list(
+            'assignment_id',
+            flat=True
+        )
+    )
 
     # Get all attendance sessions for these assignments
     sessions = AttendanceSession.objects.filter(
@@ -168,26 +159,32 @@ def teacher_attendance_history(request):
     history = []
 
     for session in sessions:
-
         try:
-            # Get assignment
             assignment = SubjectAssignment.objects.get(
-                assignment_id=session.assignment_id
+                assignment_id=session.assignment_id,
+                teacher_id=teacher.teacher_id
             )
 
-            # Get subject
             subject = Subject.objects.get(
                 subject_id=assignment.subject_id
             )
 
-            # Get class
             class_obj = Class.objects.get(
                 class_id=assignment.class_id
             )
 
-            # Count students present
+            # Only count Present records belonging to students
+            # currently assigned to this class.
+            class_student_ids = Student.objects.filter(
+                class_id=assignment.class_id
+            ).values_list(
+                'student_id',
+                flat=True
+            )
+
             total_present = Attendance.objects.filter(
                 session_id=session.session_id,
+                student_id__in=class_student_ids,
                 status='Present'
             ).count()
 
@@ -196,7 +193,6 @@ def teacher_attendance_history(request):
                 'subject_code': subject.subject_code,
                 'subject_name': subject.subject_name,
                 'class_name': class_obj.class_name,
-                'section': class_obj.section,
                 'semester': assignment.semester,
                 'academic_year': assignment.academic_year,
                 'start_time': session.start_time,
@@ -208,7 +204,7 @@ def teacher_attendance_history(request):
         except (
             SubjectAssignment.DoesNotExist,
             Subject.DoesNotExist,
-            Class.DoesNotExist
+            Class.DoesNotExist,
         ):
             continue
 

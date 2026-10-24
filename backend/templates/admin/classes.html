@@ -23,7 +23,6 @@
             background: #175cd3;
             color: white;
             padding: 20px 30px;
-
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -70,10 +69,7 @@
             background: white;
             border-radius: 16px;
             padding: 20px;
-
-            box-shadow:
-                0 4px 15px rgba(0, 0, 0, 0.06);
-
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.06);
             overflow-x: auto;
         }
 
@@ -125,7 +121,6 @@
         }
 
         @media (max-width: 600px) {
-
             .header {
                 padding: 18px;
             }
@@ -155,7 +150,6 @@
 
 </header>
 
-
 <main class="container">
 
     <div class="top">
@@ -171,22 +165,18 @@
 
     </div>
 
-
     <div class="table-container">
 
         <table>
 
             <thead>
-
                 <tr>
                     <th>Class ID</th>
                     <th>Class Name</th>
                     <th>Semester</th>
-                    <th>Section</th>
                     <th>Department ID</th>
                     <th>Actions</th>
                 </tr>
-
             </thead>
 
             <tbody>
@@ -195,25 +185,13 @@
 
                 <tr>
 
-                    <td>
-                        {{ class.class_id }}
-                    </td>
+                    <td>{{ class.class_id }}</td>
 
-                    <td>
-                        {{ class.class_name }}
-                    </td>
+                    <td>{{ class.class_name }}</td>
 
-                    <td>
-                        {{ class.semester }}
-                    </td>
+                    <td>{{ class.semester }}</td>
 
-                    <td>
-                        {{ class.section }}
-                    </td>
-
-                    <td>
-                        {{ class.department_id }}
-                    </td>
+                    <td>{{ class.department_id }}</td>
 
                     <td>
 
@@ -252,11 +230,9 @@
                 {% empty %}
 
                 <tr>
-
-                    <td colspan="6" style="text-align:center;">
+                    <td colspan="5" style="text-align:center;">
                         No classes found.
                     </td>
-
                 </tr>
 
                 {% endfor %}

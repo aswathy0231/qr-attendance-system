@@ -8,7 +8,7 @@ import '../models/attendance_model.dart';
 import '../models/student_model.dart';
 
 class ApiService {
-  // Django backend
+  // Django backend. Keep the existing base URL unchanged.
   static const String baseUrl = 'http://127.0.0.1:8000';
 
   // ============================================================
@@ -30,10 +30,19 @@ class ApiService {
 
       if (response.statusCode == 200) {
         return data;
-      } else {
-        throw Exception(data['error'] ?? 'Invalid username or password.');
       }
+
+      throw Exception(data['error'] ?? 'Invalid username or password.');
     } catch (e) {
+      if (e is FormatException) {
+        throw Exception('Invalid response received from the server.');
+      }
+
+      if (e is Exception &&
+          e.toString().startsWith('Exception: Invalid username')) {
+        rethrow;
+      }
+
       throw Exception('Could not connect to the server.');
     }
   }
@@ -52,7 +61,7 @@ class ApiService {
         return data.map((json) => StudentModel.fromJson(json)).toList();
       }
 
-      throw Exception('Failed to load students');
+      throw Exception('Failed to load students.');
     } catch (e) {
       throw Exception('Could not load students.');
     }
@@ -74,7 +83,7 @@ class ApiService {
         return StudentModel.fromJson(data);
       }
 
-      throw Exception('Failed to load student details');
+      throw Exception('Failed to load student details.');
     } catch (e) {
       throw Exception('Could not load student details.');
     }
@@ -113,6 +122,7 @@ class ApiService {
 
   Future<List<AttendanceModel>> getAttendanceHistory({
     required int studentId,
+    required String accessToken,
   }) async {
     try {
       final response = await http.get(
@@ -120,6 +130,7 @@ class ApiService {
           '$baseUrl/api/attendance/history/'
           '?student_id=$studentId',
         ),
+        headers: {'Authorization': 'Bearer $accessToken'},
       );
 
       if (response.statusCode == 200) {
@@ -128,9 +139,15 @@ class ApiService {
         return data.map((json) => AttendanceModel.fromJson(json)).toList();
       }
 
-      throw Exception('Failed to load attendance history');
+      throw Exception(
+        'Failed to load attendance history '
+        '(HTTP ${response.statusCode}).',
+      );
     } catch (e) {
-      throw Exception('Could not load attendance history.');
+      throw Exception(
+        'Could not load attendance history: '
+        '${e.toString().replaceFirst('Exception: ', '')}',
+      );
     }
   }
 
@@ -150,10 +167,8 @@ class ApiService {
         Uri.parse('$baseUrl/api/attendance/face/register/'),
       );
 
-      // JWT authentication
       request.headers['Authorization'] = 'Bearer $accessToken';
 
-      // Front face
       request.files.add(
         await http.MultipartFile.fromPath(
           'front_image',
@@ -162,7 +177,6 @@ class ApiService {
         ),
       );
 
-      // Left-side face
       request.files.add(
         await http.MultipartFile.fromPath(
           'left_image',
@@ -171,7 +185,6 @@ class ApiService {
         ),
       );
 
-      // Right-side face
       request.files.add(
         await http.MultipartFile.fromPath(
           'right_image',
@@ -181,27 +194,20 @@ class ApiService {
       );
 
       final streamedResponse = await request.send();
-
       final response = await http.Response.fromStream(streamedResponse);
-
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 201) {
         return data;
       }
 
-      print(
-        'FACE REGISTER STATUS: '
-        '${response.statusCode}',
-      );
-
+      print('FACE REGISTER STATUS: ${response.statusCode}');
       print('FACE REGISTER RESPONSE: $data');
 
       throw Exception(data['error'] ?? 'Face registration failed.');
     } catch (e) {
       print('FACE REGISTER ERROR: $e');
 
-      // Preserve the actual backend error.
       throw Exception(e.toString().replaceFirst('Exception: ', ''));
     }
   }

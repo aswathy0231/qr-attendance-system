@@ -89,4 +89,12 @@ urlpatterns = [
         name='teacher_attendance_history'
     ),
 
+
+    # Attendance reports API
+    path(
+        'api/reports/',
+        include('reports.urls')
+    ),
+
+
 ]
