@@ -1,7 +1,6 @@
 
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -20,7 +19,6 @@
             color: #151a2d;
         }
 
-        /* Header */
         .header {
             background: linear-gradient(135deg, #1455d1, #2d70e5);
             color: white;
@@ -37,14 +35,12 @@
             opacity: 0.9;
         }
 
-        /* Main container */
         .container {
             max-width: 1100px;
             margin: 30px auto;
             padding: 0 20px;
         }
 
-        /* Cards */
         .card {
             background: white;
             border-radius: 18px;
@@ -53,7 +49,6 @@
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
         }
 
-        /* Session information */
         .session-info {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
@@ -80,7 +75,6 @@
             overflow-wrap: anywhere;
         }
 
-        /* Download CSV report button */
         .download-button {
             display: inline-flex;
             align-items: center;
@@ -108,7 +102,6 @@
             outline-offset: 3px;
         }
 
-        /* Attendance summary */
         .summary {
             display: flex;
             gap: 20px;
@@ -135,7 +128,6 @@
             font-size: 14px;
         }
 
-        /* Attendance table */
         .table-container {
             overflow-x: auto;
             margin-top: 20px;
@@ -162,11 +154,10 @@
             font-size: 14px;
         }
 
-        tr:hover {
+        tbody tr:hover {
             background-color: #f9fafb;
         }
 
-        /* Attendance status */
         .status {
             display: inline-block;
             padding: 6px 12px;
@@ -180,7 +171,11 @@
             color: #16803a;
         }
 
-        /* Verification */
+        .status-other {
+            background-color: #f2f4f7;
+            color: #475467;
+        }
+
         .verified {
             color: #16803a;
             font-weight: bold;
@@ -190,14 +185,12 @@
             color: #98a2b3;
         }
 
-        /* Empty state */
         .empty {
             text-align: center;
             padding: 40px 20px;
             color: #667085;
         }
 
-        /* Back button */
         .back-button {
             display: inline-block;
             margin-bottom: 20px;
@@ -215,7 +208,6 @@
             background-color: #f9fafb;
         }
 
-        /* Responsive layout */
         @media (max-width: 800px) {
             .session-info {
                 grid-template-columns: repeat(2, 1fr);
@@ -255,106 +247,66 @@
 </head>
 
 <body>
-
-    <!-- HEADER -->
     <header class="header">
         <h1>Attendance Management</h1>
         <p>Hello, {{ teacher.full_name }}</p>
     </header>
 
-    <!-- MAIN -->
     <main class="container">
-
-        <!-- BACK BUTTON -->
         <a href="/teacher/dashboard/" class="back-button">
             &larr; Back to Dashboard
         </a>
 
-        <!-- SESSION INFORMATION -->
         <section class="card">
-
             <h2>Session Details</h2>
 
             <div class="session-info">
-
                 <div class="info-box">
                     <div class="info-label">Session ID</div>
-                    <div class="info-value">
-                        {{ session.session_id }}
-                    </div>
+                    <div class="info-value">{{ session.session_id }}</div>
                 </div>
 
                 <div class="info-box">
                     <div class="info-label">Subject</div>
-                    <div class="info-value">
-                        {{ subject.subject_name }}
-                    </div>
+                    <div class="info-value">{{ subject.subject_name }}</div>
                 </div>
 
                 <div class="info-box">
                     <div class="info-label">Subject Code</div>
-                    <div class="info-value">
-                        {{ subject.subject_code }}
-                    </div>
+                    <div class="info-value">{{ subject.subject_code }}</div>
                 </div>
 
                 <div class="info-box">
                     <div class="info-label">Status</div>
-                    <div class="info-value">
-                        {{ session.status }}
-                    </div>
+                    <div class="info-value">{{ session.status }}</div>
                 </div>
-
             </div>
 
-            <!-- DOWNLOAD REPORT FOR THIS SESSION -->
             <a
-                href="/api/attendance/teacher/{{ teacher.teacher_id }}/session/{{ session.session_id }}/export/"
+                href="/teacher/attendance/{{ session.session_id }}/export/"
                 class="download-button"
                 aria-label="Download CSV attendance report for session {{ session.session_id }}"
             >
                 <span aria-hidden="true">&#8681;</span>
                 Download CSV Report
             </a>
-
         </section>
 
-        <!-- ATTENDANCE SUMMARY -->
         <section class="card">
-
             <h2>Attendance Summary</h2>
 
             <div class="summary">
-
                 <div class="summary-box">
-
-                    <div
-                        class="summary-number"
-                        id="total-present"
-                    >
-                        0
-                    </div>
-
-                    <div class="summary-label">
-                        Students Present
-                    </div>
-
+                    <div class="summary-number">{{ total_present }}</div>
+                    <div class="summary-label">Students Present</div>
                 </div>
-
             </div>
-
         </section>
 
-        <!-- ATTENDANCE RECORDS -->
         <section class="card">
-
             <h2>Attendance Records</h2>
 
-            <div
-                class="table-container"
-                id="table-container"
-            >
-
+            <div class="table-container">
                 <table>
                     <thead>
                         <tr>
@@ -367,147 +319,49 @@
                         </tr>
                     </thead>
 
-                    <tbody id="attendance-table">
+                    <tbody>
+                        {% for record in attendance_records %}
+                        <tr>
+                            <td>{{ record.student.student_id|default_if_none:"" }}</td>
+                            <td>{{ record.student.full_name|default_if_none:"" }}</td>
+                            <td>{{ record.attendance_time|date:"d M Y, h:i A" }}</td>
+                            <td>
+                                {% if record.status == "Present" %}
+                                <span class="status status-present">
+                                    {{ record.status }}
+                                </span>
+                                {% else %}
+                                <span class="status status-other">
+                                    {{ record.status }}
+                                </span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if record.face_verified %}
+                                <span class="verified">Verified</span>
+                                {% else %}
+                                <span class="not-verified">Not Verified</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if record.ble_verified %}
+                                <span class="verified">Verified</span>
+                                {% else %}
+                                <span class="not-verified">Not Verified</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="6" class="empty">
+                                No attendance records found.
+                            </td>
+                        </tr>
+                        {% endfor %}
                     </tbody>
                 </table>
-
             </div>
-
-            <div
-                class="empty"
-                id="empty-message"
-            >
-                No attendance records found.
-            </div>
-
         </section>
-
     </main>
-
-    <script>
-        /*
-         * Teacher ID
-         */
-        const teacherId = {{ teacher.teacher_id }};
-
-        /*
-         * Session ID
-         */
-        const sessionId = {{ session.session_id }};
-
-        /*
-         * Load attendance records for this session.
-         */
-        async function loadAttendance() {
-            try {
-                const response = await fetch(
-                    `/api/attendance/teacher/${teacherId}/session/${sessionId}/`
-                );
-
-                const data = await response.json();
-
-                /*
-                 * Check API response.
-                 */
-                if (!response.ok) {
-                    alert(
-                        data.error ||
-                        'Failed to load attendance.'
-                    );
-                    return;
-                }
-
-                /*
-                 * Update total present.
-                 */
-                document.getElementById(
-                    'total-present'
-                ).textContent = data.total_present;
-
-                /*
-                 * Get attendance table and empty-state message.
-                 */
-                const table = document.getElementById(
-                    'attendance-table'
-                );
-
-                const emptyMessage = document.getElementById(
-                    'empty-message'
-                );
-
-                /*
-                 * Clear previous rows.
-                 */
-                table.innerHTML = '';
-
-                /*
-                 * Check whether attendance records exist.
-                 */
-                if (
-                    !data.attendance ||
-                    data.attendance.length === 0
-                ) {
-                    emptyMessage.style.display = 'block';
-                    return;
-                }
-
-                /*
-                 * Hide empty message when records exist.
-                 */
-                emptyMessage.style.display = 'none';
-
-                /*
-                 * Create a table row for each attendance record.
-                 */
-                data.attendance.forEach(function(record) {
-                    const row = document.createElement('tr');
-
-                    const faceVerification = record.face_verified
-                        ? '<span class="verified">Verified</span>'
-                        : '<span class="not-verified">Not Verified</span>';
-
-                    const bleVerification = record.ble_verified
-                        ? '<span class="verified">Verified</span>'
-                        : '<span class="not-verified">Not Verified</span>';
-
-                    row.innerHTML = `
-                        <td></td>
-                        <td></td>
-                        <td></td>
-                        <td>
-                            <span class="status status-present"></span>
-                        </td>
-                        <td>${faceVerification}</td>
-                        <td>${bleVerification}</td>
-                    `;
-
-                    /*
-                     * Use textContent for database values instead of
-                     * inserting student data as executable HTML.
-                     */
-                    const cells = row.querySelectorAll('td');
-                    cells[0].textContent = record.student_id ?? '';
-                    cells[1].textContent = record.student_name ?? '';
-                    cells[2].textContent = record.attendance_time ?? '';
-                    cells[3].querySelector('.status').textContent =
-                        record.status ?? '';
-
-                    table.appendChild(row);
-                });
-            } catch (error) {
-                console.error('Failed to load attendance:', error);
-
-                alert(
-                    'Could not connect to the server while loading attendance.'
-                );
-            }
-        }
-
-        /*
-         * Load attendance when the page opens.
-         */
-        loadAttendance();
-    </script>
-
 </body>
 </html>

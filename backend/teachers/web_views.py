@@ -1,5 +1,9 @@
 
+import csv
+
 from django.shortcuts import render, redirect
+from django.http import HttpResponse
+from django.utils import timezone
 
 from .models import Teacher
 
@@ -12,14 +16,12 @@ from attendance.models import AttendanceSession, Attendance
 
 
 def teacher_dashboard(request):
-    # Check whether a teacher is logged in
+    # Check whether a teacher is logged in.
     if 'teacher_user_id' not in request.session:
         return redirect('/api/teacher-login/')
 
-    # Get the logged-in teacher's user ID
     teacher_user_id = request.session['teacher_user_id']
 
-    # Find the teacher record
     try:
         teacher = Teacher.objects.get(
             user_id=teacher_user_id
@@ -27,7 +29,6 @@ def teacher_dashboard(request):
     except Teacher.DoesNotExist:
         return redirect('/api/teacher-login/')
 
-    # Get all assignments for this teacher
     assignments = SubjectAssignment.objects.filter(
         teacher_id=teacher.teacher_id
     )
@@ -71,14 +72,12 @@ def teacher_dashboard(request):
 
 
 def teacher_attendance(request, session_id):
-    # Check whether a teacher is logged in
+    # Check whether a teacher is logged in.
     if 'teacher_user_id' not in request.session:
         return redirect('/api/teacher-login/')
 
-    # Get the logged-in teacher's user ID
     teacher_user_id = request.session['teacher_user_id']
 
-    # Find the teacher record
     try:
         teacher = Teacher.objects.get(
             user_id=teacher_user_id
@@ -86,7 +85,7 @@ def teacher_attendance(request, session_id):
     except Teacher.DoesNotExist:
         return redirect('/api/teacher-login/')
 
-    # Find the attendance session
+    # Find the requested attendance session.
     try:
         session = AttendanceSession.objects.get(
             session_id=session_id
@@ -94,7 +93,7 @@ def teacher_attendance(request, session_id):
     except AttendanceSession.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
-    # Find the assignment and verify ownership
+    # Verify that the session belongs to this teacher.
     try:
         assignment = SubjectAssignment.objects.get(
             assignment_id=session.assignment_id,
@@ -103,7 +102,6 @@ def teacher_attendance(request, session_id):
     except SubjectAssignment.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
-    # Find the subject
     try:
         subject = Subject.objects.get(
             subject_id=assignment.subject_id
@@ -111,7 +109,37 @@ def teacher_attendance(request, session_id):
     except Subject.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
-    # Open attendance page
+    # Retrieve attendance records for this session.
+    attendance_records = list(
+        Attendance.objects.filter(
+            session_id=session.session_id
+        ).order_by('-attendance_time')
+    )
+
+    # Attendance.student_id is an integer, not a ForeignKey.
+    student_ids = {
+        record.student_id
+        for record in attendance_records
+    }
+
+    students_by_id = {
+        student.student_id: student
+        for student in Student.objects.filter(
+            student_id__in=student_ids
+        )
+    }
+
+    # Attach student objects for template rendering.
+    for record in attendance_records:
+        record.student = students_by_id.get(
+            record.student_id
+        )
+
+    total_present = sum(
+        1 for record in attendance_records
+        if record.status == 'Present'
+    )
+
     return render(
         request,
         'teacher/attendance.html',
@@ -119,19 +147,19 @@ def teacher_attendance(request, session_id):
             'teacher': teacher,
             'session': session,
             'subject': subject,
+            'attendance_records': attendance_records,
+            'total_present': total_present,
         }
     )
 
 
 def teacher_attendance_history(request):
-    # Check whether a teacher is logged in
+    # Check whether a teacher is logged in.
     if 'teacher_user_id' not in request.session:
         return redirect('/api/teacher-login/')
 
-    # Get the logged-in teacher's user ID
     teacher_user_id = request.session['teacher_user_id']
 
-    # Find the teacher record
     try:
         teacher = Teacher.objects.get(
             user_id=teacher_user_id
@@ -139,7 +167,6 @@ def teacher_attendance_history(request):
     except Teacher.DoesNotExist:
         return redirect('/api/teacher-login/')
 
-    # Get all assignments belonging to this teacher
     assignments = SubjectAssignment.objects.filter(
         teacher_id=teacher.teacher_id
     )
@@ -151,7 +178,6 @@ def teacher_attendance_history(request):
         )
     )
 
-    # Get all attendance sessions for these assignments
     sessions = AttendanceSession.objects.filter(
         assignment_id__in=assignment_ids
     ).order_by('-start_time')
@@ -173,8 +199,6 @@ def teacher_attendance_history(request):
                 class_id=assignment.class_id
             )
 
-            # Only count Present records belonging to students
-            # currently assigned to this class.
             class_student_ids = Student.objects.filter(
                 class_id=assignment.class_id
             ).values_list(
@@ -216,3 +240,116 @@ def teacher_attendance_history(request):
             'history': history,
         }
     )
+
+
+def teacher_attendance_export(request, session_id):
+    # Require a logged-in teacher web session.
+    if 'teacher_user_id' not in request.session:
+        return redirect('/api/teacher-login/')
+
+    teacher_user_id = request.session['teacher_user_id']
+
+    try:
+        teacher = Teacher.objects.get(
+            user_id=teacher_user_id
+        )
+    except Teacher.DoesNotExist:
+        return redirect('/api/teacher-login/')
+
+    # Find the attendance session.
+    try:
+        session = AttendanceSession.objects.get(
+            session_id=session_id
+        )
+    except AttendanceSession.DoesNotExist:
+        return redirect('/teacher/dashboard/')
+
+    # Ensure this session belongs to the logged-in teacher.
+    try:
+        assignment = SubjectAssignment.objects.get(
+            assignment_id=session.assignment_id,
+            teacher_id=teacher.teacher_id
+        )
+    except SubjectAssignment.DoesNotExist:
+        return redirect('/teacher/dashboard/')
+
+    try:
+        subject = Subject.objects.get(
+            subject_id=assignment.subject_id
+        )
+    except Subject.DoesNotExist:
+        return redirect('/teacher/dashboard/')
+
+    # Create the CSV download response.
+    response = HttpResponse(
+        content_type='text/csv; charset=utf-8'
+    )
+
+    response['Content-Disposition'] = (
+        f'attachment; filename="attendance_session_{session_id}.csv"'
+    )
+
+    # UTF-8 BOM supports Excel text display.
+    response.write('\ufeff')
+
+    writer = csv.writer(response)
+
+    writer.writerow([
+        'Session ID',
+        'Assignment ID',
+        'Subject Code',
+        'Subject Name',
+        'Student ID',
+        'Student Name',
+        'Attendance Date and Time',
+        'Status',
+        'Face Verified',
+        'BLE Verified',
+    ])
+
+    attendance_records = Attendance.objects.filter(
+        session_id=session.session_id
+    ).order_by('attendance_time')
+
+    student_ids = {
+        record.student_id
+        for record in attendance_records
+    }
+
+    students_by_id = {
+        student.student_id: student
+        for student in Student.objects.filter(
+            student_id__in=student_ids
+        )
+    }
+
+    for record in attendance_records:
+        student = students_by_id.get(record.student_id)
+
+        if student is None:
+            continue
+
+        local_time = (
+            timezone.localtime(record.attendance_time)
+            if record.attendance_time
+            else None
+        )
+
+        writer.writerow([
+            session.session_id,
+            assignment.assignment_id,
+            subject.subject_code,
+            subject.subject_name,
+            student.student_id,
+            student.full_name,
+            (
+                local_time.strftime('%Y-%m-%d %H:%M:%S')
+                if local_time
+                else ''
+            ),
+            record.status or '',
+            'Yes' if record.face_verified else 'No',
+            'Yes' if record.ble_verified else 'No',
+        ])
+
+    return response

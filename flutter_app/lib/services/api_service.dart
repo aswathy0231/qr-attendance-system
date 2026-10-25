@@ -8,8 +8,9 @@ import '../models/attendance_model.dart';
 import '../models/student_model.dart';
 
 class ApiService {
-  // Django backend. Keep the existing base URL unchanged.
-  static const String baseUrl = 'http://127.0.0.1:8000';
+  // Django backend URL for testing on the same Wi-Fi network.
+  // This is the computer's IP address, not the phone's localhost.
+  static const String baseUrl = 'http://192.168.1.83:8000';
 
   // ============================================================
   // STUDENT LOGIN
@@ -19,31 +20,64 @@ class ApiService {
     required String username,
     required String password,
   }) async {
-    try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/api/login/'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'username': username, 'password': password}),
-      );
+    print('LOGIN API URL: $baseUrl/api/login/');
 
-      final data = jsonDecode(response.body);
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$baseUrl/api/login/'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'username': username, 'password': password}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      print('LOGIN HTTP STATUS: ${response.statusCode}');
+      print('LOGIN RESPONSE: ${response.body}');
+
+      final dynamic decoded;
+      try {
+        decoded = jsonDecode(response.body);
+      } on FormatException {
+        throw Exception(
+          'The server returned an invalid response '
+          '(HTTP ${response.statusCode}).',
+        );
+      }
 
       if (response.statusCode == 200) {
-        return data;
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+        throw Exception('The server returned an unexpected response format.');
       }
 
-      throw Exception(data['error'] ?? 'Invalid username or password.');
-    } catch (e) {
-      if (e is FormatException) {
-        throw Exception('Invalid response received from the server.');
+      if (decoded is Map<String, dynamic>) {
+        throw Exception(
+          decoded['error']?.toString() ??
+              decoded['detail']?.toString() ??
+              'Login failed (HTTP ${response.statusCode}).',
+        );
       }
 
-      if (e is Exception &&
-          e.toString().startsWith('Exception: Invalid username')) {
-        rethrow;
-      }
-
-      throw Exception('Could not connect to the server.');
+      throw Exception('Login failed (HTTP ${response.statusCode}).');
+    } on SocketException catch (e) {
+      print('LOGIN SOCKET ERROR: $e');
+      throw Exception(
+        'Cannot reach the server at $baseUrl. '
+        'Check the phone Wi-Fi connection and server address.',
+      );
+    } on HttpException catch (e) {
+      print('LOGIN HTTP ERROR: $e');
+      throw Exception('HTTP connection error: ${e.message}');
+    } on HandshakeException catch (e) {
+      print('LOGIN HANDSHAKE ERROR: $e');
+      throw Exception('Secure connection error: ${e.message}');
+    } on FormatException catch (e) {
+      print('LOGIN FORMAT ERROR: $e');
+      throw Exception('Invalid response received from the server.');
+    } on Exception catch (e) {
+      print('LOGIN ERROR: $e');
+      rethrow;
     }
   }
 
@@ -57,13 +91,13 @@ class ApiService {
 
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
-
         return data.map((json) => StudentModel.fromJson(json)).toList();
       }
 
-      throw Exception('Failed to load students.');
+      throw Exception('Failed to load students (HTTP ${response.statusCode}).');
     } catch (e) {
-      throw Exception('Could not load students.');
+      print('GET STUDENTS ERROR: $e');
+      throw Exception('Could not load students: $e');
     }
   }
 
@@ -79,13 +113,15 @@ class ApiService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-
         return StudentModel.fromJson(data);
       }
 
-      throw Exception('Failed to load student details.');
+      throw Exception(
+        'Failed to load student details (HTTP ${response.statusCode}).',
+      );
     } catch (e) {
-      throw Exception('Could not load student details.');
+      print('GET STUDENT ERROR: $e');
+      throw Exception('Could not load student details: $e');
     }
   }
 
@@ -107,12 +143,17 @@ class ApiService {
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 201) {
-        return data;
+        return Map<String, dynamic>.from(data);
       }
 
-      throw Exception(data['error'] ?? 'Failed to mark attendance.');
+      throw Exception(
+        data is Map<String, dynamic>
+            ? data['error'] ?? 'Failed to mark attendance.'
+            : 'Failed to mark attendance (HTTP ${response.statusCode}).',
+      );
     } catch (e) {
-      throw Exception('Could not mark attendance.');
+      print('MARK ATTENDANCE ERROR: $e');
+      throw Exception('Could not mark attendance: $e');
     }
   }
 
@@ -126,28 +167,22 @@ class ApiService {
   }) async {
     try {
       final response = await http.get(
-        Uri.parse(
-          '$baseUrl/api/attendance/history/'
-          '?student_id=$studentId',
-        ),
+        Uri.parse('$baseUrl/api/attendance/history/?student_id=$studentId'),
         headers: {'Authorization': 'Bearer $accessToken'},
       );
 
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
-
         return data.map((json) => AttendanceModel.fromJson(json)).toList();
       }
 
       throw Exception(
         'Failed to load attendance history '
-        '(HTTP ${response.statusCode}).',
+        '(HTTP ${response.statusCode}): ${response.body}',
       );
     } catch (e) {
-      throw Exception(
-        'Could not load attendance history: '
-        '${e.toString().replaceFirst('Exception: ', '')}',
-      );
+      print('ATTENDANCE HISTORY ERROR: $e');
+      throw Exception('Could not load attendance history: $e');
     }
   }
 
@@ -195,19 +230,22 @@ class ApiService {
 
       final streamedResponse = await request.send();
       final response = await http.Response.fromStream(streamedResponse);
-      final data = jsonDecode(response.body);
+      final dynamic data = jsonDecode(response.body);
 
       if (response.statusCode == 201) {
-        return data;
+        return Map<String, dynamic>.from(data);
       }
 
       print('FACE REGISTER STATUS: ${response.statusCode}');
       print('FACE REGISTER RESPONSE: $data');
 
-      throw Exception(data['error'] ?? 'Face registration failed.');
+      throw Exception(
+        data is Map<String, dynamic>
+            ? data['error'] ?? 'Face registration failed.'
+            : 'Face registration failed (HTTP ${response.statusCode}).',
+      );
     } catch (e) {
       print('FACE REGISTER ERROR: $e');
-
       throw Exception(e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -229,8 +267,14 @@ class ApiService {
         return data['registered'] == true;
       }
 
-      throw Exception(data['error'] ?? 'Could not check face registration.');
+      throw Exception(
+        data is Map<String, dynamic>
+            ? data['error'] ?? 'Could not check face registration.'
+            : 'Could not check face registration '
+                  '(HTTP ${response.statusCode}).',
+      );
     } catch (e) {
+      print('FACE STATUS ERROR: $e');
       throw Exception(e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -252,8 +296,14 @@ class ApiService {
         return data['registered'] == true;
       }
 
-      throw Exception(data['error'] ?? 'Could not check device registration.');
+      throw Exception(
+        data is Map<String, dynamic>
+            ? data['error'] ?? 'Could not check device registration.'
+            : 'Could not check device registration '
+                  '(HTTP ${response.statusCode}).',
+      );
     } catch (e) {
+      print('DEVICE STATUS ERROR: $e');
       throw Exception(e.toString().replaceFirst('Exception: ', ''));
     }
   }
@@ -283,12 +333,17 @@ class ApiService {
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 201 || response.statusCode == 200) {
-        return data;
+        return Map<String, dynamic>.from(data);
       }
 
-      throw Exception(data['error'] ?? 'Device registration failed.');
+      throw Exception(
+        data is Map<String, dynamic>
+            ? data['error'] ?? 'Device registration failed.'
+            : 'Device registration failed (HTTP ${response.statusCode}).',
+      );
     } catch (e) {
-      throw Exception('Could not register device.');
+      print('DEVICE REGISTER ERROR: $e');
+      throw Exception('Could not register device: $e');
     }
   }
 
@@ -313,12 +368,17 @@ class ApiService {
       final data = jsonDecode(response.body);
 
       if (response.statusCode == 200) {
-        return data;
+        return Map<String, dynamic>.from(data);
       }
 
-      throw Exception(data['error'] ?? 'Password change failed.');
+      throw Exception(
+        data is Map<String, dynamic>
+            ? data['error'] ?? 'Password change failed.'
+            : 'Password change failed (HTTP ${response.statusCode}).',
+      );
     } catch (e) {
-      throw Exception('Could not change password.');
+      print('CHANGE PASSWORD ERROR: $e');
+      throw Exception('Could not change password: $e');
     }
   }
 }

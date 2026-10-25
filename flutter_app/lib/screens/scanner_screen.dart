@@ -37,10 +37,11 @@ class _ScannerScreenState extends State<ScannerScreen> {
   bool bleVerified = false;
 
   String? faceProof;
+  String? scanProof;
 
   String validationMessage = 'Validating attendance...';
 
-  static const String baseUrl = 'http://127.0.0.1:8000';
+  static const String baseUrl = 'http://192.168.1.83:8000';
 
   // ============================================================
   // TEACHER BLE BEACON
@@ -283,7 +284,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       request.headers['Authorization'] = 'Bearer ${widget.accessToken}';
 
       // Send the QR token together with the face image.
-      request.fields['qr_token'] = qrToken;
+      request.fields['scan_proof'] = scanProof ?? '';
 
       // Explicitly send the captured image as JPEG.
       request.files.add(
@@ -372,6 +373,71 @@ class _ScannerScreenState extends State<ScannerScreen> {
   }
 
   // ============================================================
+  // VALIDATE SCANNED QR WITH BACKEND
+  // ============================================================
+
+  Future<bool> _validateQrScan(String qrToken) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/attendance/qr/validate/'),
+        headers: {
+          'Authorization': 'Bearer ${widget.accessToken}',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'qr_token': qrToken}),
+      );
+
+      print('QR VALIDATION STATUS: ${response.statusCode}');
+      print('QR VALIDATION BODY: ${response.body}');
+
+      if (response.statusCode != 200) {
+        final data = jsonDecode(response.body);
+        final message = data is Map
+            ? data['error']?.toString() ?? 'QR validation failed'
+            : 'QR validation failed';
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(message), backgroundColor: Colors.red),
+          );
+        }
+
+        return false;
+      }
+
+      final data = jsonDecode(response.body);
+
+      if (data is! Map || data['valid'] != true) {
+        return false;
+      }
+
+      final proof = data['scan_proof']?.toString();
+
+      if (proof == null || proof.isEmpty) {
+        return false;
+      }
+
+      scanProof = proof;
+      print('QR SCAN PROOF RECEIVED: true');
+
+      return true;
+    } catch (e) {
+      print('QR VALIDATION ERROR: $e');
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not validate QR: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+
+      return false;
+    }
+  }
+
+  // ============================================================
   // MARK ATTENDANCE
   // ============================================================
 
@@ -398,6 +464,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
         body: jsonEncode({
           'student_id': widget.studentId,
           'qr_token': qrToken,
+          'scan_proof': scanProof,
           'face_proof': faceProof,
           'ble_verified': bleVerified,
         }),
@@ -597,7 +664,39 @@ class _ScannerScreenState extends State<ScannerScreen> {
         }
 
         // ======================================================
-        // STEP 2 — FACE VERIFICATION
+        // STEP 2 — VALIDATE QR SCAN
+        // ======================================================
+
+        if (!mounted) {
+          return;
+        }
+
+        setState(() {
+          validationMessage = 'Validating QR code...';
+        });
+
+        final bool validQr = await _validateQrScan(value);
+
+        if (!validQr) {
+          if (!mounted) {
+            return;
+          }
+
+          setState(() {
+            hasScanned = false;
+            isValidating = false;
+            deviceVerified = false;
+            faceVerified = false;
+            bleVerified = false;
+            faceProof = null;
+            scanProof = null;
+          });
+
+          return;
+        }
+
+        // ======================================================
+        // STEP 3 — FACE VERIFICATION
         // ======================================================
 
         if (!mounted) {
@@ -637,7 +736,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
         });
 
         // ======================================================
-        // STEP 3 — BLE VERIFICATION
+        // STEP 4 — BLE VERIFICATION
         // ======================================================
 
         if (!mounted) {
@@ -692,7 +791,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
         }
 
         // ======================================================
-        // STEP 4 — FINAL SERVER-SIDE CHECK
+        // STEP 5 — FINAL SERVER-SIDE CHECK
         // ======================================================
 
         setState(() {

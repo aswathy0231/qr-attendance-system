@@ -1,3 +1,4 @@
+
 from django.contrib import admin
 from django.urls import path, include
 
@@ -5,6 +6,7 @@ from teachers.web_views import (
     teacher_dashboard,
     teacher_attendance,
     teacher_attendance_history,
+    teacher_attendance_export,
 )
 
 
@@ -44,7 +46,7 @@ urlpatterns = [
         include('departments.urls')
     ),
 
-    # Week 3 - Classes CRUD
+    # Week 3 - Class CRUD
     path(
         'api/classes/',
         include('classes.urls')
@@ -56,13 +58,13 @@ urlpatterns = [
         include('subjects.urls')
     ),
 
-    # Week 3 - Timetables CRUD
+    # Week 3 - Timetable CRUD
     path(
         'api/timetables/',
         include('timetables.urls')
     ),
 
-    # Week 3 - Attendance CRUD
+    # Week 3 - Attendance API
     path(
         'api/attendance/',
         include('attendance.urls')
@@ -82,6 +84,13 @@ urlpatterns = [
         name='teacher_attendance'
     ),
 
+    # Teacher CSV export using Django session authentication
+    path(
+        'teacher/attendance/<int:session_id>/export/',
+        teacher_attendance_export,
+        name='teacher_attendance_export'
+    ),
+
     # Teacher attendance history page
     path(
         'teacher/attendance-history/',
@@ -89,12 +98,9 @@ urlpatterns = [
         name='teacher_attendance_history'
     ),
 
-
     # Attendance reports API
     path(
         'api/reports/',
         include('reports.urls')
     ),
-
-
 ]

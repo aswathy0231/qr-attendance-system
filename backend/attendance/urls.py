@@ -13,6 +13,7 @@ from .views import (
     DeviceRegistrationStatusView,
     DeviceRegistrationView,
     TeacherAttendanceCSVExportView,
+    QRScanValidationView,
 )
 
 
@@ -46,6 +47,17 @@ urlpatterns = [
         'sessions/end/',
         EndAttendanceSessionView.as_view(),
         name='end-attendance-session',
+    ),
+
+
+    # --------------------------------------------------------
+    # VALIDATE QR SCAN
+    # --------------------------------------------------------
+
+    path(
+        'qr/validate/',
+        QRScanValidationView.as_view(),
+        name='validate-qr-scan',
     ),
 
     # --------------------------------------------------------

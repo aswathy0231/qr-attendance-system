@@ -31,12 +31,8 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
 
     try {
       final response = await http.post(
-        Uri.parse(
-          'http://127.0.0.1:8000/api/attendance/sessions/create/',
-        ),
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        Uri.parse('http://192.168.1.83:8000/api/attendance/sessions/create/'),
+        headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
           'assignment_id': assignmentId,
           'duration_minutes': 10,
@@ -83,15 +79,9 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
 
     try {
       final response = await http.post(
-        Uri.parse(
-          'http://127.0.0.1:8000/api/attendance/sessions/end/',
-        ),
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'session_id': sessionId,
-        }),
+        Uri.parse('http://192.168.1.83:8000/api/attendance/sessions/end/'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'session_id': sessionId}),
       );
 
       final data = jsonDecode(response.body);
@@ -136,9 +126,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
       appBar: AppBar(
         title: const Text(
           'Teacher Dashboard',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
         backgroundColor: const Color(0xFF175CD3),
         foregroundColor: Colors.white,
@@ -152,19 +140,14 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
               // Welcome section
               const Text(
                 'Hello, Teacher One',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
               ),
 
               const SizedBox(height: 5),
 
               const Text(
                 'Manage your attendance sessions',
-                style: TextStyle(
-                  color: Color(0xFF667085),
-                ),
+                style: TextStyle(color: Color(0xFF667085)),
               ),
 
               const SizedBox(height: 25),
@@ -214,17 +197,12 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                     const SizedBox(height: 8),
                     const Text(
                       'MCA • Semester 1',
-                      style: TextStyle(
-                        color: Color(0xFF667085),
-                      ),
+                      style: TextStyle(color: Color(0xFF667085)),
                     ),
                     const SizedBox(height: 5),
                     const Text(
                       'Assignment ID: 3',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF98A2B3),
-                      ),
+                      style: TextStyle(fontSize: 12, color: Color(0xFF98A2B3)),
                     ),
                   ],
                 ),
@@ -274,9 +252,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                   ),
                   child: Text(
                     errorMessage!,
-                    style: TextStyle(
-                      color: Colors.red.shade700,
-                    ),
+                    style: TextStyle(color: Colors.red.shade700),
                   ),
                 ),
               ],
@@ -311,9 +287,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
 
                       Text(
                         'Session ID: $sessionId',
-                        style: const TextStyle(
-                          color: Color(0xFF667085),
-                        ),
+                        style: const TextStyle(color: Color(0xFF667085)),
                       ),
 
                       const SizedBox(height: 20),
@@ -321,9 +295,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                       // QR image
                       if (qrImage != null)
                         Image.memory(
-                          base64Decode(
-                            qrImage!.split(',').last,
-                          ),
+                          base64Decode(qrImage!.split(',').last),
                           width: 260,
                           height: 260,
                         ),
@@ -355,9 +327,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Icon(
-                                  Icons.stop_circle_outlined,
-                                ),
+                              : const Icon(Icons.stop_circle_outlined),
                           label: Text(
                             isLoading
                                 ? 'Ending Attendance...'
@@ -365,9 +335,7 @@ class _TeacherDashboardScreenState extends State<TeacherDashboardScreen> {
                           ),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.red.shade700,
-                            side: BorderSide(
-                              color: Colors.red.shade700,
-                            ),
+                            side: BorderSide(color: Colors.red.shade700),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),

@@ -305,6 +305,76 @@ class CreateAttendanceSessionView(APIView):
             status=status.HTTP_201_CREATED
         )
 
+# ============================================================
+# VALIDATE QR SCAN
+# ============================================================
+
+class QRScanValidationView(APIView):
+    permission_classes = [IsStudent]
+
+    def post(self, request):
+        # Identify the authenticated student.
+        user_id = request.auth.get('user_id')
+
+        if not user_id:
+            return Response(
+                {'error': 'User information not found'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        try:
+            student = Student.objects.get(user_id=user_id)
+        except Student.DoesNotExist:
+            return Response(
+                {'error': 'Student record not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        qr_token = request.data.get('qr_token')
+
+        if not qr_token:
+            return Response(
+                {'error': 'QR token is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validate the token against the current QR and running session.
+        try:
+            session = AttendanceSession.objects.get(
+                qr_token=qr_token,
+                status='Running'
+            )
+        except AttendanceSession.DoesNotExist:
+            return Response(
+                {'error': 'Invalid or inactive QR code'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if expire_session_if_needed(session):
+            return Response(
+                {'error': 'Attendance session has expired'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Sign the validated scan so QR refreshes do not invalidate it.
+        scan_proof = signing.dumps(
+            {
+                'student_id': student.student_id,
+                'session_id': session.session_id,
+                'qr_token': qr_token,
+            },
+            salt='attendance.qr_scan'
+        )
+
+        return Response(
+            {
+                'valid': True,
+                'session_id': session.session_id,
+                'scan_proof': scan_proof,
+            },
+            status=status.HTTP_200_OK
+        )
+
 
 # ============================================================
 # REFRESH QR CODE
@@ -515,16 +585,49 @@ class MarkAttendanceView(APIView):
             )
 
         # Find the active attendance session
+        # Validate the signed proof issued when the QR was scanned.
+        scan_proof = request.data.get('scan_proof')
+
+        if not scan_proof:
+            return Response(
+                {'error': 'QR scan validation proof is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            scan_data = signing.loads(
+                scan_proof,
+                salt='attendance.qr_scan',
+                max_age=180
+            )
+        except signing.BadSignature:
+            return Response(
+                {'error': 'Invalid or expired QR scan proof'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Ensure the proof belongs to this student and scanned token.
+        if (
+            scan_data.get('student_id') != student_id
+            or scan_data.get('qr_token') != qr_token
+        ):
+            return Response(
+                {'error': 'QR scan proof is invalid for this student or token'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Find the active session by ID, not by its latest QR token.
         try:
             session = AttendanceSession.objects.get(
-                qr_token=qr_token,
+                session_id=scan_data.get('session_id'),
                 status='Running'
             )
         except AttendanceSession.DoesNotExist:
             return Response(
-                {'error': 'Invalid or inactive QR code'},
+                {'error': 'Attendance session is no longer active'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
 
         # Check session expiry
         if expire_session_if_needed(session):
@@ -1661,52 +1764,57 @@ class FaceVerificationView(APIView):
         # ----------------------------------------------------
         # Get attendance QR token
         # ----------------------------------------------------
+        # Get the signed proof created when the QR was scanned.
+        scan_proof = request.data.get('scan_proof')
 
-        qr_token = request.data.get(
-            'qr_token'
-        )
-
-        if not qr_token:
-
+        if not scan_proof:
             return Response(
-                {
-                    'error': 'QR token is required'
-                },
+                {'error': 'QR scan validation proof is required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-                # ----------------------------------------------------
-        # Validate attendance session
-        # ----------------------------------------------------
-
+        # Validate the signed proof.
         try:
+            scan_data = signing.loads(
+                scan_proof,
+                salt='attendance.qr_scan',
+                max_age=180
+            )
+        except signing.BadSignature:
+            return Response(
+                {'error': 'Invalid or expired QR scan proof'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
+        # Ensure the proof belongs to the authenticated student.
+        if scan_data.get('student_id') != student.student_id:
+            return Response(
+                {'error': 'QR scan proof does not belong to this student'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        qr_token = scan_data.get('qr_token')
+        session_id = scan_data.get('session_id')
+
+        # Find the session without requiring the old token to be current.
+        try:
             session = AttendanceSession.objects.get(
-                qr_token=qr_token,
+                session_id=session_id,
                 status='Running'
             )
-
         except AttendanceSession.DoesNotExist:
-
             return Response(
-                {
-                    'error': 'Invalid or inactive QR code'
-                },
+                {'error': 'Attendance session is no longer active'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # ----------------------------------------------------
-        # Check whether the session has expired
-        # ----------------------------------------------------
-
+        # The attendance session must still be within its time limit.
         if expire_session_if_needed(session):
-
             return Response(
-                {
-                    'error': 'QR code has expired'
-                },
+                {'error': 'Attendance session has expired'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
 
         # ----------------------------------------------------
         # Get live face image
