@@ -838,6 +838,12 @@ class AttendanceHistoryView(APIView):
         return Response(history, status=status.HTTP_200_OK)
 
 
+
+# ============================================================
+# TEACHER ATTENDANCE CSV EXPORT
+# ============================================================
+
+
 # ============================================================
 # TEACHER ATTENDANCE CSV EXPORT
 # ============================================================
@@ -864,7 +870,7 @@ class TeacherAttendanceCSVExportView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # The URL teacher ID must match the logged-in teacher
+        # Verify that the URL teacher ID matches the logged-in teacher
         if teacher.teacher_id != teacher_id:
             return Response(
                 {'error': 'You are not authorized to export this attendance'},
@@ -914,7 +920,6 @@ class TeacherAttendanceCSVExportView(APIView):
         response = HttpResponse(
             content_type='text/csv; charset=utf-8'
         )
-
         response['Content-Disposition'] = (
             f'attachment; filename="attendance_session_{session_id}.csv"'
         )
@@ -924,6 +929,7 @@ class TeacherAttendanceCSVExportView(APIView):
 
         writer = csv.writer(response)
 
+        # Preserve the existing CSV columns
         writer.writerow([
             'Session ID',
             'Assignment ID',
@@ -937,24 +943,31 @@ class TeacherAttendanceCSVExportView(APIView):
             'BLE Verified'
         ])
 
-        # Export attendance records for this session
+        # Fetch all students in the class assigned to this session
+        students = Student.objects.filter(
+            class_id=assignment.class_id
+        ).order_by('student_id')
+
+        # Fetch attendance records for this session
         attendance_records = Attendance.objects.filter(
             session_id=session.session_id
-        ).order_by('attendance_time')
+        )
 
-        for attendance in attendance_records:
-            try:
-                student = Student.objects.get(
-                    student_id=attendance.student_id
+        # Map each attendance record to its student
+        attendance_by_student = {
+            record.student_id: record
+            for record in attendance_records
+        }
+
+        # Include every student, whether present or absent
+        for student in students:
+            attendance = attendance_by_student.get(student.student_id)
+
+            local_time = None
+            if attendance and attendance.attendance_time:
+                local_time = timezone.localtime(
+                    attendance.attendance_time
                 )
-            except Student.DoesNotExist:
-                continue
-
-            local_time = (
-                timezone.localtime(attendance.attendance_time)
-                if attendance.attendance_time
-                else None
-            )
 
             writer.writerow([
                 session.session_id,
@@ -965,12 +978,15 @@ class TeacherAttendanceCSVExportView(APIView):
                 student.full_name,
                 (
                     local_time.strftime('%Y-%m-%d %H:%M:%S')
-                    if local_time
-                    else ''
+                    if local_time else ''
                 ),
-                attendance.status or '',
-                'Yes' if attendance.face_verified else 'No',
-                'Yes' if attendance.ble_verified else 'No'
+                'Present' if attendance else 'Absent',
+                (
+                    'Yes' if attendance.face_verified else 'No'
+                ) if attendance else '',
+                (
+                    'Yes' if attendance.ble_verified else 'No'
+                ) if attendance else ''
             ])
 
         return response

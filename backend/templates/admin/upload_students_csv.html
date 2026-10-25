@@ -1,0 +1,228 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Bulk Student Upload</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #f7f8fc;
+            color: #101828;
+        }
+
+        .header {
+            background: #175cd3;
+            color: white;
+            padding: 20px 30px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .header h1 {
+            font-size: 22px;
+        }
+
+        .back {
+            color: white;
+            text-decoration: none;
+            font-size: 14px;
+        }
+
+        .container {
+            max-width: 700px;
+            margin: auto;
+            padding: 30px;
+        }
+
+        .card {
+            background: white;
+            padding: 30px;
+            border-radius: 16px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.06);
+        }
+
+        h2 {
+            margin-bottom: 10px;
+        }
+
+        .description {
+            color: #667085;
+            line-height: 1.6;
+            margin-bottom: 24px;
+        }
+
+        .format {
+            background: #f2f4f7;
+            padding: 16px;
+            border-radius: 9px;
+            margin-bottom: 24px;
+            overflow-wrap: anywhere;
+            font-size: 13px;
+            line-height: 1.8;
+        }
+
+        label {
+            display: block;
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        input[type="file"] {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #d0d5dd;
+            border-radius: 9px;
+            margin-bottom: 20px;
+            background: white;
+        }
+
+        .submit-button {
+            width: 100%;
+            padding: 13px;
+            background: #175cd3;
+            color: white;
+            border: none;
+            border-radius: 9px;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .submit-button:hover {
+            background: #124bb3;
+        }
+
+        .message {
+            padding: 12px;
+            border-radius: 9px;
+            margin-bottom: 18px;
+            font-size: 14px;
+        }
+
+        .success {
+            background: #ecfdf3;
+            color: #027a48;
+        }
+
+        .error {
+            background: #fff1f0;
+            color: #d92d20;
+        }
+
+        @media (max-width: 600px) {
+            .header {
+                padding: 18px;
+                gap: 12px;
+            }
+
+            .header h1 {
+                font-size: 18px;
+            }
+
+            .container {
+                padding: 20px;
+            }
+
+            .card {
+                padding: 22px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <header class="header">
+        <h1>QR Attendance System</h1>
+
+        <a href="/admin-web/students/" class="back">
+            ← Back to Students
+        </a>
+    </header>
+
+    <main class="container">
+
+        <div class="card">
+
+            <h2>Bulk Student Upload</h2>
+
+            <p class="description">
+                Upload an Excel file (.xlsx) to automatically create
+                multiple student accounts.
+            </p>
+
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="message {% if message.tags == 'success' %}success{% else %}error{% endif %}">
+                        {{ message }}
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+            <div class="format">
+
+                <strong>Required Excel column headers:</strong><br>
+
+                register_no, full_name, email, phone, class_id
+
+                <br><br>
+
+                <strong>Example:</strong><br>
+
+                25MCA-031 | Anu Thomas | anu@example.com |
+                9876543210 | 2
+
+                <br><br>
+
+                <strong>Login credentials:</strong><br>
+
+                Username = Email address<br>
+                Initial password = Registration number
+
+                <br><br>
+
+                <strong>Note:</strong> Keep the registration number
+                column formatted as Text in Excel to preserve
+                leading zeros.
+            </div>
+
+            <form method="POST" enctype="multipart/form-data">
+
+                {% csrf_token %}
+
+                <label for="excel_file">
+                    Select Excel file (.xlsx)
+                </label>
+
+                <input
+                    type="file"
+                    id="excel_file"
+                    name="excel_file"
+                    accept=".xlsx"
+                    required
+                >
+
+                <button type="submit" class="submit-button">
+                    Upload and Register Students
+                </button>
+
+            </form>
+
+        </div>
+
+    </main>
+
+</body>
+</html>

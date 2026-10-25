@@ -320,41 +320,55 @@
                     </thead>
 
                     <tbody>
-                        {% for record in attendance_records %}
+                        {% for row in attendance_rows %}
                         <tr>
-                            <td>{{ record.student.student_id|default_if_none:"" }}</td>
-                            <td>{{ record.student.full_name|default_if_none:"" }}</td>
-                            <td>{{ record.attendance_time|date:"d M Y, h:i A" }}</td>
+                            <td>{{ row.student.student_id }}</td>
+                            <td>{{ row.student.full_name }}</td>
+
                             <td>
-                                {% if record.status == "Present" %}
-                                <span class="status status-present">
-                                    {{ record.status }}
-                                </span>
+                                {% if row.record and row.record.attendance_time %}
+                                    {{ row.record.attendance_time|date:"d M Y, h:i A" }}
                                 {% else %}
-                                <span class="status status-other">
-                                    {{ record.status }}
-                                </span>
+                                    —
                                 {% endif %}
                             </td>
+
                             <td>
-                                {% if record.face_verified %}
-                                <span class="verified">Verified</span>
+                                {% if row.status == "Present" %}
+                                    <span class="status status-present">
+                                        Present
+                                    </span>
                                 {% else %}
-                                <span class="not-verified">Not Verified</span>
+                                    <span class="status status-other">
+                                        {{ row.status }}
+                                    </span>
                                 {% endif %}
                             </td>
+
                             <td>
-                                {% if record.ble_verified %}
-                                <span class="verified">Verified</span>
+                                {% if row.record and row.record.face_verified %}
+                                    <span class="verified">Verified</span>
+                                {% elif row.record %}
+                                    <span class="not-verified">Not Verified</span>
                                 {% else %}
-                                <span class="not-verified">Not Verified</span>
+                                    <span class="not-verified">—</span>
+                                {% endif %}
+                            </td>
+
+                            <td>
+                                {% if row.record and row.record.ble_verified %}
+                                    <span class="verified">Verified</span>
+                                {% elif row.record %}
+                                    <span class="not-verified">Not Verified</span>
+                                {% else %}
+                                    <span class="not-verified">—</span>
                                 {% endif %}
                             </td>
                         </tr>
                         {% empty %}
                         <tr>
                             <td colspan="6" class="empty">
-                                No attendance records found.
+                                No students are assigned to this class.
                             </td>
                         </tr>
                         {% endfor %}

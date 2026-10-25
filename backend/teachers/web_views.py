@@ -93,7 +93,7 @@ def teacher_attendance(request, session_id):
     except AttendanceSession.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
-    # Verify that the session belongs to this teacher.
+    # Verify that this session belongs to the logged-in teacher.
     try:
         assignment = SubjectAssignment.objects.get(
             assignment_id=session.assignment_id,
@@ -102,6 +102,7 @@ def teacher_attendance(request, session_id):
     except SubjectAssignment.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
+    # Get subject details.
     try:
         subject = Subject.objects.get(
             subject_id=assignment.subject_id
@@ -109,35 +110,49 @@ def teacher_attendance(request, session_id):
     except Subject.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
-    # Retrieve attendance records for this session.
-    attendance_records = list(
-        Attendance.objects.filter(
-            session_id=session.session_id
-        ).order_by('-attendance_time')
-    )
+    # Retrieve ALL students belonging to the assigned class.
+    students = Student.objects.filter(
+        class_id=assignment.class_id
+    ).order_by('student_id')
 
+    # Retrieve attendance records for this session.
+    attendance_records = Attendance.objects.filter(
+        session_id=session.session_id
+    ).order_by('-attendance_time')
+
+    # Index attendance records by student ID.
     # Attendance.student_id is an integer, not a ForeignKey.
-    student_ids = {
-        record.student_id
+    attendance_by_student = {
+        record.student_id: record
         for record in attendance_records
     }
 
-    students_by_id = {
-        student.student_id: student
-        for student in Student.objects.filter(
-            student_id__in=student_ids
-        )
-    }
+    # Create a display row for every student in the class.
+    # Students without a record will be displayed as Absent.
+    attendance_rows = []
 
-    # Attach student objects for template rendering.
-    for record in attendance_records:
-        record.student = students_by_id.get(
-            record.student_id
+    for student in students:
+        record = attendance_by_student.get(
+            student.student_id
         )
 
+        status = (
+            record.status
+            if record and record.status
+            else 'Absent'
+        )
+
+        attendance_rows.append({
+            'student': student,
+            'record': record,
+            'status': status,
+        })
+
+    # Count students whose status is Present.
     total_present = sum(
-        1 for record in attendance_records
-        if record.status == 'Present'
+        1
+        for row in attendance_rows
+        if row['status'] == 'Present'
     )
 
     return render(
@@ -147,7 +162,7 @@ def teacher_attendance(request, session_id):
             'teacher': teacher,
             'session': session,
             'subject': subject,
-            'attendance_records': attendance_records,
+            'attendance_rows': attendance_rows,
             'total_present': total_present,
         }
     )
@@ -273,6 +288,7 @@ def teacher_attendance_export(request, session_id):
     except SubjectAssignment.DoesNotExist:
         return redirect('/teacher/dashboard/')
 
+    # Get subject details.
     try:
         subject = Subject.objects.get(
             subject_id=assignment.subject_id
@@ -294,6 +310,7 @@ def teacher_attendance_export(request, session_id):
 
     writer = csv.writer(response)
 
+    # CSV column headers.
     writer.writerow([
         'Session ID',
         'Assignment ID',
@@ -307,32 +324,39 @@ def teacher_attendance_export(request, session_id):
         'BLE Verified',
     ])
 
+    # Get every student in the class, including absent students.
+    students = Student.objects.filter(
+        class_id=assignment.class_id
+    ).order_by('student_id')
+
+    # Get attendance records for this session.
     attendance_records = Attendance.objects.filter(
         session_id=session.session_id
     ).order_by('attendance_time')
 
-    student_ids = {
-        record.student_id
+    # Index attendance records by student ID.
+    attendance_by_student = {
+        record.student_id: record
         for record in attendance_records
     }
 
-    students_by_id = {
-        student.student_id: student
-        for student in Student.objects.filter(
-            student_id__in=student_ids
+    # Write one CSV row for every student.
+    for student in students:
+        record = attendance_by_student.get(
+            student.student_id
         )
-    }
 
-    for record in attendance_records:
-        student = students_by_id.get(record.student_id)
+        local_time = None
 
-        if student is None:
-            continue
+        if record and record.attendance_time:
+            local_time = timezone.localtime(
+                record.attendance_time
+            )
 
-        local_time = (
-            timezone.localtime(record.attendance_time)
-            if record.attendance_time
-            else None
+        status = (
+            record.status
+            if record and record.status
+            else 'Absent'
         )
 
         writer.writerow([
@@ -347,9 +371,13 @@ def teacher_attendance_export(request, session_id):
                 if local_time
                 else ''
             ),
-            record.status or '',
-            'Yes' if record.face_verified else 'No',
-            'Yes' if record.ble_verified else 'No',
+            status,
+            (
+                'Yes' if record.face_verified else 'No'
+            ) if record else '',
+            (
+                'Yes' if record.ble_verified else 'No'
+            ) if record else '',
         ])
 
     return response

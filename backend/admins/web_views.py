@@ -1,3 +1,8 @@
+import csv
+import io
+
+from django.contrib import messages
+
 from django.contrib.auth.hashers import check_password
 from django.shortcuts import render, redirect
 from django.db import transaction
@@ -142,6 +147,118 @@ def add_student(request):
         {
             'error_message': error_message,
         }
+    )
+    
+
+def upload_students_csv(request):
+
+    if 'admin_user_id' not in request.session:
+        return redirect('/admin-web/login/')
+
+    if request.method == 'POST':
+
+        excel_file = request.FILES.get('excel_file')
+
+        if not excel_file:
+            messages.error(request, 'Please select an Excel file.')
+            return redirect('/admin-web/students/upload-csv/')
+
+        import openpyxl
+
+        workbook = openpyxl.load_workbook(
+            excel_file,
+            read_only=True,
+            data_only=True
+        )
+
+        worksheet = workbook.active
+
+        rows = worksheet.iter_rows(values_only=True)
+
+        headers = next(rows, None)
+
+        required_columns = [
+            'register_no',
+            'full_name',
+            'email',
+            'phone',
+            'class_id',
+        ]
+
+        if not headers or not all(
+            column in headers
+            for column in required_columns
+        ):
+            workbook.close()
+            messages.error(
+                request,
+                'Excel file must contain: register_no, full_name, '
+                'email, phone, class_id.'
+            )
+            return redirect('/admin-web/students/upload-csv/')
+
+        column_indexes = {
+            column: headers.index(column)
+            for column in required_columns
+        }
+
+        count = 0
+
+        for row in rows:
+
+            if not any(value is not None for value in row):
+                continue
+
+            register_no = str(
+                row[column_indexes['register_no']]
+            ).strip()
+
+            full_name = str(
+                row[column_indexes['full_name']]
+            ).strip()
+
+            email = str(
+                row[column_indexes['email']]
+            ).strip()
+
+            phone_value = row[column_indexes['phone']]
+            phone = '' if phone_value is None else str(phone_value).strip()
+
+            class_id = int(row[column_indexes['class_id']])
+
+            with transaction.atomic():
+
+                user = User.objects.create_user(
+                    username=email,
+                    password=register_no,
+                    role='student',
+                    status='Active',
+                    first_login=1,
+                )
+
+                Student.objects.create(
+                    user_id=user.user_id,
+                    register_no=register_no,
+                    full_name=full_name,
+                    email=email,
+                    phone=phone,
+                    class_id=class_id,
+                )
+
+            count += 1
+
+        workbook.close()
+
+        messages.success(
+            request,
+            f'Successfully registered {count} students.'
+        )
+
+        return redirect('/admin-web/students/')
+
+    return render(
+        request,
+        'admin/upload_students_csv.html'
     )
 
 

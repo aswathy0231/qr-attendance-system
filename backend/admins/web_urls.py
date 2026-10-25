@@ -5,6 +5,7 @@ from .web_views import (
     admin_dashboard,
     manage_students,
     add_student,
+    upload_students_csv,
     edit_student,
     delete_student,
     manage_teachers,
@@ -37,6 +38,13 @@ urlpatterns = [
     # Student management
     path('students/', manage_students, name='manage_students'),
     path('students/add/', add_student, name='add_student'),
+    
+    path(
+    'students/upload-csv/',
+    upload_students_csv,
+    name='upload_students_csv'
+    ),
+    
     path(
         'students/<int:student_id>/edit/',
         edit_student,
